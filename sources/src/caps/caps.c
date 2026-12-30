@@ -74,7 +74,10 @@ static int load_capslib (void)
 
 #ifdef __LIBRETRO__
 #ifdef __ANDROID__
-    snprintf(CAPSLIB_PATH, RETRO_PATH_MAX, "%s%c%s", "/data/user/0/com.retroarch/cores", DIR_SEP_CHR, CAPSLIB_NAME);
+    /* A frontend of its own can keep the library in its private system directory */
+    snprintf(CAPSLIB_PATH, RETRO_PATH_MAX, "%s%c%s", retro_system_directory, DIR_SEP_CHR, CAPSLIB_NAME);
+    if (!path_is_valid(CAPSLIB_PATH))
+        snprintf(CAPSLIB_PATH, RETRO_PATH_MAX, "%s%c%s", "/data/user/0/com.retroarch/cores", DIR_SEP_CHR, CAPSLIB_NAME);
     if (!path_is_valid(CAPSLIB_PATH))
         snprintf(CAPSLIB_PATH, RETRO_PATH_MAX, "%s%c%s", "/data/user/0/com.retroarch.aarch64/cores", DIR_SEP_CHR, CAPSLIB_NAME);
     if (!path_is_valid(CAPSLIB_PATH))

@@ -1,0 +1,2 @@
+-keep class org.amigapocket.Native { *; }
+-keep class org.amigapocket.Sd { *; }

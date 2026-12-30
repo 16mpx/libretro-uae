@@ -443,7 +443,7 @@
 #define SIZEOF_SHORT 2
 
 /* The size of `void *', as computed by sizeof. */
-#if defined(__SWITCH__) || defined(__x86_64__)
+#if defined(__SWITCH__) || defined(__x86_64__) || defined(__aarch64__)
 #define SIZEOF_VOID_P 8
 #else
 #define SIZEOF_VOID_P 4

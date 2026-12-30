@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+.cxx/
+build/
+build-core/
+local.properties
+/app/src/main/jniLibs/
+# release signing key, never commit
+signing.properties
+*.jks
+*.keystore

@@ -7440,6 +7440,8 @@ void retro_reset(void)
    request_reset_hard = true;
 }
 
+static void ext_reinsert(void);
+
 static void retro_reset_hard(void)
 {
    request_reset_hard = false;
@@ -7463,6 +7465,9 @@ static void retro_reset_hard(void)
       inputdevice_updateconfig(NULL, &currprefs);
 
    uae_reset(1, 0); /* hardreset, keyboardreset */
+
+   /* The new config only knows the disks of the content */
+   ext_reinsert();
 }
 
 static void retro_reset_soft(void)
@@ -8981,4 +8986,178 @@ void retro_cheat_set(unsigned index, bool enabled, const char *code)
    (void)index;
    (void)enabled;
    (void)code;
+}
+
+/* Extra functions for a frontend that is built around this core (see android/).
+ * They must be called on the same thread as retro_run(). */
+
+/* Disks that were put in DF1-DF3 with retro_ext_insert() */
+static char ext_disk[MAX_FLOPPY_DRIVES][RETRO_PATH_MAX];
+static bool ext_connected[MAX_FLOPPY_DRIVES];
+
+static void ext_drive_set(unsigned drive, const char *path)
+{
+   floppy_close_redirect(drive);
+   changed_prefs.floppyslots[drive].df[0] = '\0';
+   disk_eject(drive);
+
+   if (string_is_empty(path))
+      return;
+
+   /* DF1-DF3 are not connected by default */
+   changed_prefs.floppyslots[drive].dfxtype = 0; /* 0 = DRV_35_DD */
+   strlcpy(changed_prefs.floppyslots[drive].df, path, sizeof(changed_prefs.floppyslots[drive].df));
+   set_config_changed();
+   floppy_open_redirect(drive);
+}
+
+static void ext_reinsert(void)
+{
+   unsigned i;
+   for (i = 1; i < MAX_FLOPPY_DRIVES; i++)
+   {
+      if (!string_is_empty(ext_disk[i]))
+         ext_drive_set(i, ext_disk[i]);
+      else if (ext_connected[i] && changed_prefs.floppyslots[i].dfxtype < 0)
+         changed_prefs.floppyslots[i].dfxtype = 0;
+   }
+   set_config_changed();
+}
+
+/* Index of a file in the disk list, added if necessary. -1 = the list is full */
+static int ext_dc_index(const char *path)
+{
+   unsigned i;
+   if (!dc)
+      return -1;
+   for (i = 0; i < dc->count; i++)
+      if (dc->files[i] && !strcmp(dc->files[i], path))
+         return i;
+   if (!dc_add_file(dc, path, path_basename(path)))
+      return -1;
+   return dc->count - 1;
+}
+
+/* Puts a floppy image in DF0-DF3, or ejects with an empty path */
+bool retro_ext_insert(unsigned drive, const char *path)
+{
+   int index = -1;
+   unsigned i;
+
+   if (drive >= MAX_FLOPPY_DRIVES || !dc)
+      return false;
+
+   if (string_is_empty(path))
+   {
+      ext_disk[drive][0] = '\0';
+      if (!drive)
+         dc->eject_state = true;
+      ext_drive_set(drive, NULL);
+      return true;
+   }
+
+   if (strlen(path) >= sizeof(changed_prefs.floppyslots[drive].df) || !path_is_valid(path))
+      return false;
+
+   index = ext_dc_index(path);
+
+   /* One image can only be in one drive */
+   for (i = 0; i < MAX_FLOPPY_DRIVES; i++)
+      if (i != drive && !strcmp(changed_prefs.floppyslots[i].df, path))
+         retro_ext_insert(i, NULL);
+
+   if (drive)
+      strlcpy(ext_disk[drive], path, sizeof(ext_disk[drive]));
+   else if (index > -1)
+   {
+      dc->index       = index;
+      dc->eject_state = false;
+   }
+
+   ext_drive_set(drive, path);
+   return true;
+}
+
+/* Plugs an empty external drive in or takes it away. The Amiga looks for drives when it starts */
+void retro_ext_connect(unsigned drive, bool on)
+{
+   if (!drive || drive >= MAX_FLOPPY_DRIVES)
+      return;
+   ext_connected[drive] = on;
+   if (!on)
+      retro_ext_insert(drive, NULL);
+   changed_prefs.floppyslots[drive].dfxtype = on ? 0 : -1;
+   set_config_changed();
+}
+
+/* The core's own on-screen keyboard is showing */
+bool retro_ext_vkbd(void)
+{
+   return retro_vkbd;
+}
+
+/* Path of the image in a drive, empty without a disk, NULL when the drive is not connected */
+const char *retro_ext_inserted(unsigned drive)
+{
+   if (drive >= MAX_FLOPPY_DRIVES || changed_prefs.floppyslots[drive].dfxtype < 0)
+      return NULL;
+   return changed_prefs.floppyslots[drive].df;
+}
+
+/* Puts a disc in the CD drive, or ejects with an empty path */
+bool retro_ext_insert_cd(const char *path)
+{
+   int index;
+
+   if (!string_is_empty(path) && !path_is_valid(path))
+      return false;
+
+   if (string_is_empty(path))
+      changed_prefs.cdslots[0].name[0] = '\0';
+   else
+   {
+      strlcpy(changed_prefs.cdslots[0].name, path, sizeof(changed_prefs.cdslots[0].name));
+      changed_prefs.cdslots[0].inuse = true;
+      if ((index = ext_dc_index(path)) > -1)
+         dc->index = index;
+   }
+
+   if (dc)
+      dc->eject_state = string_is_empty(path);
+   set_config_changed();
+   return true;
+}
+
+const char *retro_ext_inserted_cd(void)
+{
+   return changed_prefs.cdslots[0].name;
+}
+
+/* Runs one of enum EMU_FUNCTIONS, the actions of the mappable hotkeys */
+void retro_ext_function(int function)
+{
+   if (function >= 0 && function < EMU_FUNCTION_COUNT)
+      emu_function(function);
+}
+
+/* Soft: like Ctrl-Amiga-Amiga. Hard: applies options that need a reset */
+void retro_ext_reset(bool hard)
+{
+   if (hard)
+      request_reset_hard = true;
+   else
+      request_reset_soft = true;
+}
+
+/* Name of the model preset in use, after "Automatic" has been resolved */
+const char *retro_ext_model(void)
+{
+   return uae_preset;
+}
+
+/* Forgets the disks of the last session. Call it before retro_load_game() */
+void retro_ext_start(void)
+{
+   memset(ext_disk, 0, sizeof(ext_disk));
+   memset(ext_connected, 0, sizeof(ext_connected));
 }
