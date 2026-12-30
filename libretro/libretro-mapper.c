@@ -1927,6 +1927,14 @@ void retro_poll_event()
          retro_mouse_m[1] = input_state_cb(1, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE);
       }
 
+      /* Light gun & light pen trigger, for frontends that aim by touch */
+      for (j = 0; j < 2; j++)
+      {
+         if (retro_devices[j] == RETRO_DEVICE_PUAE_LIGHTGUN
+          || retro_devices[j] == RETRO_DEVICE_PUAE_LIGHTPEN)
+            retro_mouse_l[j] |= input_state_cb(j, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER) ? 1 : 0;
+      }
+
       if (retro_mouse_discard)
       {
          retro_mouse_discard--;

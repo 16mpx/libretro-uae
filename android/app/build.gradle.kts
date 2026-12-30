@@ -12,7 +12,7 @@ android {
         applicationId = "org.amigapocket"
         minSdk = 23
         targetSdk = 36
-        versionCode = 1
+        versionCode = 2
         versionName = "1.0"
         // 64-bit only. x86_64 is for testing in an emulator on a PC: -Pabis=x86_64
         val abis = ((findProperty("abis") as String?) ?: "arm64-v8a").split(",")

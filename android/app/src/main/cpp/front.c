@@ -254,7 +254,7 @@ static void copy_str(JNIEnv* e, jstring s, char* out, size_t n)
 static JavaVM* jvm;
 static jclass sd_cls;
 static jmethodID sd_open, sd_stat, sd_list, sd_op;
-struct retro_vfs_file_handle { FILE* f; char* path; };
+struct retro_vfs_file_handle { FILE* f; char* path; int last; }; // last: 1 read, 2 wrote; C needs a seek in between
 struct retro_vfs_dir_handle { DIR* d; struct dirent* e; jobjectArray list; int n, i; char name[768]; bool isdir; char* path; };
 
 // The core opens files on threads of its own too, those are attached the first time.
@@ -320,10 +320,12 @@ static struct retro_vfs_file_handle* RETRO_CALLCONV v_open(const char* path, uns
 static int RETRO_CALLCONV v_close(struct retro_vfs_file_handle* h) { int r = fclose(h->f); free(h->path); free(h); return r; }
 static int64_t RETRO_CALLCONV v_size(struct retro_vfs_file_handle* h) { struct stat s; fflush(h->f); return fstat(fileno(h->f), &s) ? -1 : (int64_t)s.st_size; }
 static int64_t RETRO_CALLCONV v_tell(struct retro_vfs_file_handle* h) { return ftello(h->f); }
-static int64_t RETRO_CALLCONV v_seek(struct retro_vfs_file_handle* h, int64_t o, int w) { return fseeko(h->f, (off_t)o, w == RETRO_VFS_SEEK_POSITION_START ? SEEK_SET : w == RETRO_VFS_SEEK_POSITION_CURRENT ? SEEK_CUR : SEEK_END) ? -1 : ftello(h->f); }
-static int64_t RETRO_CALLCONV v_read(struct retro_vfs_file_handle* h, void* b, uint64_t n) { size_t r = fread(b, 1, n, h->f); return !r && ferror(h->f) ? -1 : (int64_t)r; }
+// 0 when it worked, like the core's own files: it takes anything else for an error.
+static int64_t RETRO_CALLCONV v_seek(struct retro_vfs_file_handle* h, int64_t o, int w) { h->last = 0; return fseeko(h->f, (off_t)o, w == RETRO_VFS_SEEK_POSITION_START ? SEEK_SET : w == RETRO_VFS_SEEK_POSITION_CURRENT ? SEEK_CUR : SEEK_END) ? -1 : 0; }
+static void turn(struct retro_vfs_file_handle* h, int to) { if (h->last && h->last != to) fseeko(h->f, 0, SEEK_CUR); h->last = to; }
+static int64_t RETRO_CALLCONV v_read(struct retro_vfs_file_handle* h, void* b, uint64_t n) { turn(h, 1); size_t r = fread(b, 1, n, h->f); return !r && ferror(h->f) ? -1 : (int64_t)r; }
 // Written through at once, so nothing is lost when Android ends the app.
-static int64_t RETRO_CALLCONV v_write(struct retro_vfs_file_handle* h, const void* b, uint64_t n) { size_t r = fwrite(b, 1, n, h->f); return r < n || fflush(h->f) ? -1 : (int64_t)r; }
+static int64_t RETRO_CALLCONV v_write(struct retro_vfs_file_handle* h, const void* b, uint64_t n) { turn(h, 2); size_t r = fwrite(b, 1, n, h->f); return r < n || fflush(h->f) ? -1 : (int64_t)r; }
 static int RETRO_CALLCONV v_flush(struct retro_vfs_file_handle* h) { return fflush(h->f); }
 static int64_t RETRO_CALLCONV v_truncate(struct retro_vfs_file_handle* h, int64_t n) { fflush(h->f); return ftruncate(fileno(h->f), n); }
 static int sd_do(int what, const char* a, const char* b)

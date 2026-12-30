@@ -190,8 +190,11 @@ object Store {
         val need = Kick.needed(m)
         val missing = need.filter { !hasKick(it) && !(it.file == "kick40060.CD32.ext" && File(system, "kick40060.CD32").length() > 524288) }
         if (missing.isEmpty()) return "Automatic: " + need.first().title
-        return "${missing.joinToString(" and ") { it.title }} not added yet. " + if (Machine.of(m).shape == Shape.CD32) "This Amiga cannot start without it" else "Uses the free AROS until then"
+        return "${missing.joinToString(" and ") { it.title }} not added yet. " + if (m in NO_AROS) "This Amiga cannot start without it" else "Uses the free AROS until then"
     }
+
+    /** Machines on which AROS does not get as far as starting anything. */
+    private val NO_AROS = setOf("A500OG", "CD32FR")
 
     /** AROS hangs at start on these machines when more than two floppy drives are plugged in. */
     fun fewDrives() = "AROS" in kickLine() && Machine.of(realModel()).name in setOf("A500", "A500+", "A2000")

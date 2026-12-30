@@ -46,7 +46,7 @@ class LibraryActivity : BaseActivity() {
         } else {
             pair(Ui.button(this, "Add files", R.drawable.ic_plus, true) { add() }, Ui.button(this, "Add a folder", R.drawable.ic_folder) { addFolder() })
             pair(Ui.button(this, "Use a file where it is", R.drawable.ic_check) { linkFile() },
-                Ui.button(this, "Blank disk", R.drawable.ic_disk) { Ui.ask(this, "Name for the blank disk", "Empty", "Create") { done(Store.newBlankDisk(it)) } })
+                if (Kind.FLOPPY !in kinds) TextView(this) else Ui.button(this, "Blank disk", R.drawable.ic_disk) { Ui.ask(this, "Name for the blank disk", "Empty", "Create") { done(Store.newBlankDisk(it)) } })
         }
         val all = Store.items().filter { it.kind in kinds }
         if (kinds.size > 1 && !choosing) {

@@ -6,13 +6,40 @@
 
 #include "libretro-core.h"
 
+#include <sys/stat.h>
+#include <time.h>
+#include <file/file_path.h>
+
 extern int log_filesys;
+
+/* stat() for files that only the frontend's VFS can see. The VFS gives no dates and no permissions */
+int fsdb_stat(const char *name, struct stat *st)
+{
+	int ret = stat(name, st);
+#ifdef USE_LIBRETRO_VFS
+	if (ret == -1)
+	{
+		static time_t now;
+		int flags = path_stat(name);
+		if (!(flags & RETRO_VFS_STAT_IS_VALID))
+			return -1;
+		if (!now)
+			now = time(NULL);
+		memset(st, 0, sizeof(*st));
+		st->st_mode  = (flags & RETRO_VFS_STAT_IS_DIRECTORY) ? (S_IFDIR | 0700) : (S_IFREG | 0600);
+		st->st_size  = (flags & RETRO_VFS_STAT_IS_DIRECTORY) ? 0 : path_get_size(name);
+		st->st_mtime = now;
+		ret = 0;
+	}
+#endif
+	return ret;
+}
 
 bool my_stat (const TCHAR *name, struct mystat *ms) {
 	struct stat sonuc;
 #ifdef USE_LIBRETRO_VFS
 	char *name_local = utf8_to_local_string_alloc(name);
-	if (name_local && stat(name_local, &sonuc) == -1) {
+	if (name_local && fsdb_stat(name_local, &sonuc) == -1) {
 		free(name_local);
 		name_local = NULL;
 		if (log_filesys)
@@ -22,7 +49,7 @@ bool my_stat (const TCHAR *name, struct mystat *ms) {
 	free(name_local);
 	name_local = NULL;
 #else
-	if (stat(name, &sonuc) == -1) {
+	if (fsdb_stat(name, &sonuc) == -1) {
 		if (log_filesys)
 			write_log("my_stat '%s' failed\n", name);
 		return false;
@@ -47,7 +74,7 @@ bool my_chmod (const TCHAR *name, uae_u32 mode)
 {
     struct stat sonuc;
     mode_t attr =   (S_IRUSR | S_IRGRP | S_IROTH);
-    if (stat (name, &sonuc) == 0 && S_ISDIR (sonuc.st_mode))
+    if (fsdb_stat(name, &sonuc) == 0 && S_ISDIR (sonuc.st_mode))
         attr |=     (S_IXUSR | S_IXGRP | S_IXOTH);
     if (mode & FILEFLAG_WRITE)
         attr |=     (S_IWUSR | S_IWGRP | S_IWOTH);
@@ -136,7 +163,7 @@ int my_getvolumeinfo(const char *root)
 
 #ifdef USE_LIBRETRO_VFS
 	char *name_local = utf8_to_local_string_alloc(root);
-	if (name_local && stat(name_local, &sonuc) == -1)
+	if (name_local && fsdb_stat(name_local, &sonuc) == -1)
 	{
 	   free(name_local);
 	   name_local = NULL;
@@ -145,7 +172,7 @@ int my_getvolumeinfo(const char *root)
 	free(name_local);
 	name_local = NULL;
 #else
-	if (stat(root, &sonuc) == -1)
+	if (fsdb_stat(root, &sonuc) == -1)
 		return -1;
 #endif
 	if (!S_ISDIR(sonuc.st_mode))
