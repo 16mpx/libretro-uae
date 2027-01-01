@@ -37,6 +37,8 @@ object Emu {
     @Volatile var model = ""; private set
     /** What changed options are waiting for: 1 a reset, 2 switching off and on. */
     @Volatile var pending = 0
+    /** The hard drives start by themselves, so the core's WHDLoad helper stays out. */
+    @Volatile var ownSystem = false; private set
     val running get() = thread != null
 
     /** The drives as they were when the machine was switched on. */
@@ -44,11 +46,14 @@ object Emu {
 
     // ---- control, from the UI thread ----
 
-    fun powerOn(restore: File? = null) {
+    /** With a state to restore, system says if its machine ran without the WHDLoad helper, which has to stay so. */
+    fun powerOn(restore: File? = null, system: Boolean? = null) {
         if (thread != null) return
         quit = false; paused = false; fast = false; pending = 0; model = ""
         jobs.clear()
         session = slots()
+        ownSystem = system ?: Store.slot("hd")?.let { i -> i.kind == Kind.HARD && Boot.hasSystem(if (Store.isSet(i)) Store.setFiles(i) else listOf(i.ref)) } ?: false
+        if (ownSystem) session.put("system", true)
         thread = Thread(null, { loop(restore) }, "emulation", 16L shl 20).apply { start() }
     }
 
@@ -274,7 +279,7 @@ object Emu {
         Store.prefs.edit().apply { Store.sessionKeys().forEach { if (o.has(it)) putString("o.$it", o.getString(it)) } }.apply()
         SLOTS.forEach { k -> Store.put(k, s.optString(k).ifEmpty { null }) }
         for (i in 1..3) Store.put("con$i", s.optBoolean("con$i"))
-        powerOn(f)
+        powerOn(f, s.optBoolean("system"))
         done(true)
     }
 

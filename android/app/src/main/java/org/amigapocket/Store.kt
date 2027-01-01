@@ -33,6 +33,11 @@ class Item(val ref: String, val name: String, val kind: Kind, val file: File?, v
 class Link(val id: Int, val name: String, val uri: Uri, val tree: Boolean, val subs: List<String> = emptyList(), val lists: Map<String, Kind> = emptyMap()) {
     /** What the core sees: a path that front.c hands on to Sd. */
     val ref get() = "links/@$id/$name"
+    /** Where it is as the picker calls it, such as Amiga/Drives, for telling files of the same name apart. */
+    fun where(inner: String): String {
+        val d = runCatching { if (tree) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri) }.getOrDefault("")
+        return (if (tree) d.substringAfter(':') + "/" + inner else if (':' in d) d.substringAfter(':') else name).trim('/')
+    }
     val place: String get() {
         if (uri.authority != "com.android.externalstorage.documents") return "device storage"
         val d = if (tree) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
@@ -176,6 +181,7 @@ object Store {
             if (d.key in FOLDS) v = "enabled"
             if (d.key == "puae_kickstart" && v != "auto" && v != "aros" && !File(system, v).exists()) v = "auto"
             if (d.key == "puae_cart_file" && v != "none" && !File(carts, v).exists()) v = "none"
+            if (d.key == "puae_use_whdload" && Emu.ownSystem) v = "disabled"
             Native.setOption(d.key, v)
         }
     }
@@ -424,11 +430,17 @@ object Store {
         return f.path
     }
 
-    /** Keeps a picked M3U file whose files are used in place. Returns null when none of them is in the library. */
-    fun importSet(u: Uri): Item? {
+    /**
+     * Keeps a picked M3U file whose files are used in place. The files picked with it come first, so an older file of the
+     * same name elsewhere in the library is not taken instead. Returns null when none of them is in the library.
+     */
+    fun importSet(u: Uri, picked: List<Link>): Item? {
         val n = nameOf(u)
         val l = app.contentResolver.openInputStream(u)!!.use { readCapped(it, 262144) }.toString(Charsets.UTF_8).removePrefix("\uFEFF").lines()
-        val refs = l.map { if (isName(it)) named(it.substringBefore('|').trim()) else null }
+        val refs = l.map { if (!isName(it)) null else it.substringBefore('|').trim().let { x ->
+            val leaf = clean(x.replace('\\', '/').substringAfterLast('/'))
+            picked.firstOrNull { p -> p.name.equals(leaf, true) }?.ref ?: named(x)
+        } }
         if (refs.all { it == null }) return null
         return writeSet(n.substringBeforeLast('.'), l.mapIndexed { k, s -> refs[k]?.let { it.removePrefix("media/") + if ('|' in s) "|" + s.substringAfter('|') else "" } ?: s })
     }

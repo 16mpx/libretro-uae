@@ -45,7 +45,7 @@ class OptionsActivity : BaseActivity() {
         val col = Ui.page(this, title(Store.categories.first { it.key == c }))
         for (o in Store.options(c)) {
             val now = Store.get(o.key)
-            val note = o.info.lines().filter { "restart required" !in it && "reset required" !in it }.joinToString("\n").replace(Regex("\\s*Core (re)?start required\\.|\\s*Core reset required\\."), "")
+            val note = (o.info + if (o.key == "puae_use_whdload") "\nThe app leaves the helper out when a hard drive has its own system." else "").lines().filter { "restart required" !in it && "reset required" !in it }.joinToString("\n").replace(Regex("\\s*Core (re)?start required\\.|\\s*Core reset required\\."), "")
                 .replace("'system/uae/' or 'system/uae_data/'", "Settings, Files for the Amiga").replace("are searched from 'system'", "are added on the first screen").replace("RetroPad", "pad").replace("frontend", "app").trim()
             val label = (o.values.firstOrNull { it.first == now }?.second ?: now)
             val sub = listOf(arrayOf("", "Needs a reset.", "Needs the Amiga switched off and on.")[o.needs], note).filter { it.isNotEmpty() }.joinToString(if (note.startsWith("-")) "\n" else " ")

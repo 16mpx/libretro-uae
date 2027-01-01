@@ -14,6 +14,8 @@ The design comes from ST Pocket, the app for the hatariB core.
 - **Several hard drives at once:** under *Hard drive*, tap *Use files where they are*, pick all the images together and
   put them in order: the first becomes DH0, the next DH1 and so on. An M3U file with one image name per line works too,
   picked together with its images or from its folder. Only the list is stored in the app, never the images.
+- **WHDLoad helper:** the core starts games that come without a system through a small helper drive. The app leaves the
+  helper out when a hard drive has its own `S/Startup-Sequence`, so that system starts exactly as it does on an Amiga.
 - **CDs:** CUE, CCD, MDS, NRG, ISO and CHD.
 - **Files where they are:** hard drives, CDs and disks can be used from their own folder, also on an SD card, or be
   copied into the app.
@@ -21,7 +23,7 @@ The design comes from ST Pocket, the app for the hatariB core.
   or a light gun or light pen when one is chosen in *Settings*.
 - **Settings:** every option of the core is listed under the core's own categories.
 
-**Download:** [Amiga-Pocket-1.1.apk](release/Amiga-Pocket-1.1.apk)
+**Download:** [Amiga-Pocket-1.2.apk](release/Amiga-Pocket-1.2.apk)
 
 ## Known limits
 

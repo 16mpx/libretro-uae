@@ -118,6 +118,13 @@ class LibraryActivity : BaseActivity() {
             }
             if (i.kind == Kind.FLOPPY) for (k in 0..3) items += "Put in DF$k" to { put("df$k") } else items += "Put in the ${slotName(s).lowercase().replace("cd", "CD")}" to { put(s) }
         }
+        if (Store.isSet(i)) items += "Show what is in it" to {
+            val l = Store.setFiles(i).mapIndexed { n, r ->
+                (if (i.kind == Kind.HARD) "DH$n" else "${n + 1}") + ":  ${r.substringAfterLast('/')}\n" +
+                    (Store.item(r)?.link?.let { "Used where it is: ${it.place}, ${it.where(r.removePrefix(it.ref).trim('/'))}" } ?: "A copy inside this app")
+            }
+            Ui.tell(this, i.name.substringBeforeLast('.'), l.joinToString("\n\n").ifEmpty { "None of its files can be reached now." })
+        }
         if (i.file?.isFile == true) items += "Export" to { export(i.file) }
         if (i.file != null) items += "Rename" to {
             Ui.ask(this, "Rename", if (i.folder) i.name else i.name.substringBeforeLast('.'), "Rename") { n -> if (!Store.rename(i, n)) toast("That name is taken"); build() }
@@ -167,7 +174,7 @@ class LibraryActivity : BaseActivity() {
             val no = ArrayList<String>()
             val links = names.filter { (_, n) -> n !in odd && n !in parts && Store.ext(n) != "m3u" }.mapNotNull { (u, n) -> Store.link(u, false, r.flags) ?: run { no += n; null } }
             // the files an M3U names have to be in the library by now
-            val sets = m3u.map { (u, n) -> n to Store.importSet(u) }
+            val sets = m3u.map { (u, n) -> n to Store.importSet(u, links) }
             Got(links, sets.mapNotNull { it.second }, parts + sets.filter { it.second == null }.map { it.first }, no, odd)
         }) { x ->
             val g = x.getOrNull() ?: return@busy toast("The files could not be opened")
