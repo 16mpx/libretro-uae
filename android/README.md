@@ -11,6 +11,9 @@ The design comes from ST Pocket, the app for the hatariB core.
 - **Floppy disks:** ADF, ADZ, DMS, FDI, RAW, IPF, M3U, ZIP and 7Z, in DF0 to DF3. IPF also needs `capsimg.so`, which its licence
   does not let us bundle; add it in the settings.
 - **Hard drives and games:** HDF, HDZ and folders, WHDLoad games as LHA or SLAVE, and `.uae` files.
+- **Several hard drives at once:** under *Hard drive*, tap *Use files where they are*, pick all the images together and
+  put them in order: the first becomes DH0, the next DH1 and so on. An M3U file with one image name per line works too,
+  picked together with its images or from its folder. Only the list is stored in the app, never the images.
 - **CDs:** CUE, CCD, MDS, NRG, ISO and CHD.
 - **Files where they are:** hard drives, CDs and disks can be used from their own folder, also on an SD card, or be
   copied into the app.
@@ -18,7 +21,7 @@ The design comes from ST Pocket, the app for the hatariB core.
   or a light gun or light pen when one is chosen in *Settings*.
 - **Settings:** every option of the core is listed under the core's own categories.
 
-**Download:** [Amiga-Pocket-1.0.apk](release/Amiga-Pocket-1.0.apk)
+**Download:** [Amiga-Pocket-1.1.apk](release/Amiga-Pocket-1.1.apk)
 
 ## Known limits
 

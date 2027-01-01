@@ -77,14 +77,20 @@ object Emu {
         fun path(k: String) = Store.slot(k)?.let { i ->
             if (i.link != null && !Sd.usable(i.link)) { say("${i.name} can't be reached, so that drive is empty", true); null } else Store.path(i.ref)
         }
+        /** The same for what the machine starts with, which the core opens itself. */
+        fun whole(k: String): String? {
+            if (path(k) == null) return null
+            return Store.corePath(Store.slot(k)!!) ?: run { say("Nothing of ${Store.slot(k)!!.name} can be reached", true); null }
+        }
         Sd.refresh()
-        val hd = path("hd"); val cd = path("cd"); val df = (0..3).map { path("df$it") }
-        val content = hd ?: cd ?: df[0]
-        if (!Native.start(content)) return false
+        val hd = if (Store.slot("hd") != null) whole("hd") else null
+        val cd = path("cd"); val df = (0..3).map { path("df$it") }
+        val first = if (hd != null) null else if (cd != null) "cd" else if (df[0] != null) "df0" else null
+        if (!Native.start(hd ?: first?.let { whole(it) })) return false
         for ((p, t) in ports()) Native.device(p, t)
         if (hd != null && cd != null) Native.insert(4, cd)
         for (i in 1..3) if (Store.connected(i)) Native.connect(i, true)
-        for (i in 3 downTo 0) df[i]?.let { if (it != content) insertPath(i, it) }
+        for (i in 3 downTo 0) df[i]?.let { if (i > 0 || first != "df0") insertPath(i, it) }
         return true
     }
 

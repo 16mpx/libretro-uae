@@ -90,7 +90,7 @@ class HomeActivity : BaseActivity() {
         // a phone held upright is too narrow for two drives side by side
         val room = (if (land) wide / 2 else min(wide, dp(720))) > dp(480)
         if (room) { two(df(0), df(1)); two(df(2), df(3)) } else for (i in 0..3) if (i < 2 || Store.connected(i) || Store.connected(i - 1)) col.add(df(i), 8)
-        val hd = drive("hd", R.drawable.ic_hard, "None", if (Store.slot("hd") == null) "Hard drive, WHDLoad or .uae" else Store.slot("hd")!!.kind.let { if (it == Kind.HARD) null else it.title.removeSuffix("s") })
+        val hd = drive("hd", R.drawable.ic_hard, "None", if (Store.slot("hd") == null) "Hard drive, WHDLoad or .uae" else Store.slot("hd")!!.kind.let { if (it == Kind.HARD) Store.slot("hd")!!.let { i -> if (Store.isSet(i)) Store.setFiles(i).mapIndexed { n, r -> "DH$n ${Store.title(r)}" }.joinToString() else null } else it.title.removeSuffix("s") })
         val cd = drive("cd", R.drawable.ic_cd, "Empty", if (Store.slot("cd") != null && Machine.live.shape.let { it != Shape.CDTV && it != Shape.CD32 }) "The ${Machine.live.name} has no CD drive of its own" else null)
         if (room) two(hd, cd) else { col.add(hd, 8); col.add(cd, 8) }
         fun value(k: String, t: String) = Ui.row(this, t, Store.label(k).let { if (it == "disabled") "None" else it }) { choose(k, t) }
@@ -120,11 +120,12 @@ class HomeActivity : BaseActivity() {
 
     private fun start(resume: Boolean) {
         fun go() = startActivity(Intent(this, EmuActivity::class.java).putExtra("resume", resume))
-        val l = listOf("df0", "df1", "df2", "df3", "hd", "cd").mapNotNull { Store.slot(it)?.link }.distinctBy { it.id }
-        if (l.isEmpty() || resume) return go()
-        Ui.busy(this, "Opening\u2026", { l.firstOrNull { !Sd.usable(it) } }) { r ->
-            val x = r.getOrNull() ?: return@busy go()
-            Ui.confirm(this, "${x.name} can't be reached", "It is no longer on the ${x.place}, or the card is out. Put it back and try again.", "Start without it") { go() }
+        val l = listOf("df0", "df1", "df2", "df3", "hd", "cd").mapNotNull { Store.slot(it) }
+        if (resume || l.none { it.link != null || Store.isSet(it) }) return go()
+        Ui.busy(this, "Opening\u2026", { Store.unreachable() }) { r ->
+            val x = r.getOrNull() ?: emptyList()
+            if (x.isEmpty()) return@busy go()
+            Ui.confirm(this, "${x.take(3).joinToString()} can't be reached", "${if (x.size == 1) "It is" else "They are"} no longer where ${if (x.size == 1) "it was" else "they were"}, or the memory card is out. Put ${if (x.size == 1) "it" else "them"} back and try again.", "Start without ${if (x.size == 1) "it" else "them"}") { go() }
         }
     }
 

@@ -12,8 +12,8 @@ android {
         applicationId = "org.amigapocket"
         minSdk = 23
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.1"
         // 64-bit only. x86_64 is for testing in an emulator on a PC: -Pabis=x86_64
         val abis = ((findProperty("abis") as String?) ?: "arm64-v8a").split(",")
         require(abis.all { it == "arm64-v8a" || it == "x86_64" }) { "Amiga Pocket is built for 64-bit Android only, not for $abis" }

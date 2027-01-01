@@ -97,6 +97,21 @@ object Sd {
         return n.size
     }
 
+    // the same for the library, by ref
+    private fun inner(ref: String) = ref.removePrefix("links/@")
+    fun exists(ref: String) = runCatching { stat(inner(ref)) != -1L }.getOrDefault(false)
+    fun isFolder(ref: String) = runCatching { stat(inner(ref)) == -2L }.getOrDefault(false)
+    /** A small text file, such as an M3U list. */
+    fun text(ref: String): String? {
+        val fd = open(inner(ref), 0)
+        if (fd < 0) return null
+        return android.os.ParcelFileDescriptor.AutoCloseInputStream(android.os.ParcelFileDescriptor.adoptFd(fd)).use { i ->
+            val b = ByteArray(262144); var n = 0
+            while (n < b.size) { val k = i.read(b, n, b.size - n); if (k < 0) break; n += k }
+            String(b, 0, n, Charsets.UTF_8)
+        }
+    }
+
     /** Names in a folder, with a slash after those that are folders themselves. */
     @JvmStatic @Synchronized fun list(path: String): Array<String>? {
         val a = at(path) ?: return null

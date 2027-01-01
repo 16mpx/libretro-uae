@@ -17,7 +17,9 @@ class LibraryActivity : BaseActivity() {
     private var tab: Kind? = null
     private var find = ""
     private val chosen = LinkedHashSet<String>()
-    private var choosing = false
+    /** What a set is being made of, or null. */
+    private var joining: Kind? = null
+    private val choosing get() = joining != null
 
     companion object {
         fun slotName(s: String) = when (s) { "hd" -> "Hard drive"; "cd" -> "CD drive"; else -> s.uppercase() }
@@ -41,12 +43,13 @@ class LibraryActivity : BaseActivity() {
             addView(a, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) }); addView(b, LinearLayout.LayoutParams(0, -2, 1f))
         }, 8)
         if (choosing) {
-            pair(Ui.button(this, "Make set (${chosen.size})", 0, true) { makeSet() }, Ui.button(this, "Cancel") { choosing = false; chosen.clear(); build() })
-            col.add(Ui.text(this, "Tap the disks of one game in order. The first four go into DF0 to DF3, and all of them can be swapped while playing.", 14f, Ui.SOFT), 8)
+            pair(Ui.button(this, "Make set (${chosen.size})", 0, true) { makeSet() }, Ui.button(this, "Cancel") { stopJoining(); build() })
+            col.add(Ui.text(this, if (joining == Kind.HARD) "Tap the hard drives in order. The first becomes DH0, the next DH1 and so on, all at once. The Amiga normally starts from DH0. Tap a drive again to take it out."
+                else "Tap the disks of one game in order. The first four go into DF0 to DF3, and all of them can be swapped while playing.", 14f, Ui.SOFT), 8)
         } else {
             pair(Ui.button(this, "Add files", R.drawable.ic_plus, true) { add() }, Ui.button(this, "Add a folder", R.drawable.ic_folder) { addFolder() })
-            pair(Ui.button(this, "Use a file where it is", R.drawable.ic_check) { linkFile() },
-                if (Kind.FLOPPY !in kinds) TextView(this) else Ui.button(this, "Blank disk", R.drawable.ic_disk) { Ui.ask(this, "Name for the blank disk", "Empty", "Create") { done(Store.newBlankDisk(it)) } })
+            pair(Ui.button(this, "Use files where they are", R.drawable.ic_check) { linkFiles() },
+                if (slot == "hd") Ui.button(this, "Join hard drives", R.drawable.ic_hard) { join() } else if (Kind.FLOPPY !in kinds) TextView(this) else Ui.button(this, "Blank disk", R.drawable.ic_disk) { Ui.ask(this, "Name for the blank disk", "Empty", "Create") { done(Store.newBlankDisk(it)) } })
         }
         val all = Store.items().filter { it.kind in kinds }
         if (kinds.size > 1 && !choosing) {
@@ -63,17 +66,20 @@ class LibraryActivity : BaseActivity() {
             col.add(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, 12)
         }
         var list = all.filter { tab == null || it.kind == tab }
-        if (choosing) list = all.filter { it.file != null && it.kind == Kind.FLOPPY && Store.ext(it.name) !in setOf("m3u", "zip", "7z") }
+        if (choosing) list = single(all)
         if (list.size > 12 || find.isNotEmpty()) col.add(Ui.row(this, if (find.isEmpty()) "Search" else "Search: $find", null, R.drawable.ic_search) {
             if (find.isNotEmpty()) { find = ""; build() } else Ui.ask(this, "Search", "", "Search") { find = it; build() }
         }, 8)
         list = list.filter { it.name.contains(find, true) }
-        if (!choosing && slot.let { it == null || it.startsWith("df") } && all.count { it.kind == Kind.FLOPPY && it.file != null } > 1 && tab.let { it == null || it == Kind.FLOPPY })
-            col.add(Ui.button(this, "Make a multi-disk set") { choosing = true; build() }, 8)
+        if (!choosing && slot.let { it == null || it.startsWith("df") } && all.count { it.kind == Kind.FLOPPY } > 1 && tab.let { it == null || it == Kind.FLOPPY })
+            col.add(Ui.button(this, "Make a multi-disk set") { joining = Kind.FLOPPY; build() }, 8)
+        if (!choosing && slot == null && all.count { it.kind == Kind.HARD } > 1 && tab.let { it == null || it == Kind.HARD })
+            col.add(Ui.button(this, "Join hard drives") { join() }, 8)
         if (list.isEmpty()) col.add(Ui.text(this, "Nothing here yet.\n\nFloppy disks: ADF, ADZ, DMS, FDI, IPF, RAW\nHard drives: HDF, HDZ, or a folder\nWHDLoad: LHA, or a folder with the .slave file\nCDs: CUE with BIN, CCD, ISO, CHD, NRG, MDS\nPlus ZIP, 7Z, M3U playlists and .uae configurations", 15f, Ui.SOFT), 16)
         for (i in list.take(500)) {
             val type = if (i.folder) "Folder" else Store.ext(i.name).uppercase()
-            val sub = if (i.link != null) "$type, used where it is, on the ${i.link.place}" else "$type, " + Store.size(i).let { if (it < 10_000_000) "${it / 1024} KB" else "${it / 1048576} MB" }
+            val sub = if (i.file != null && i.kind == Kind.HARD && Store.isSet(i)) Store.setFiles(i).let { "${it.size} hard drives: " + it.joinToString { r -> Store.title(r) } }
+                else if (i.link != null) "$type, used where it is, on the ${i.link.place}" else "$type, " + Store.size(i).let { if (it < 10_000_000) "${it / 1024} KB" else "${it / 1048576} MB" }
             val at = chosen.indexOf(i.ref)
             val r = Ui.row(this, (if (at >= 0) "${at + 1}.  " else "") + (if (i.folder) i.name else i.name.substringBeforeLast('.')), sub, if (at >= 0) R.drawable.ic_check else icon(i)) {
                 when {
@@ -86,6 +92,14 @@ class LibraryActivity : BaseActivity() {
             col.add(r, 8)
         }
         if (list.size > 500) col.add(Ui.text(this, "Showing the first 500 of ${list.size}. Search to find the others.", 14f, Ui.SOFT), 10)
+    }
+
+    private fun single(l: List<Item>) = l.filter { it.kind == joining && (it.folder || Store.ext(it.name) !in setOf("m3u", "zip", "7z")) }
+    private fun stopJoining() { joining = null; chosen.clear() }
+    private fun join(refs: List<String> = emptyList()) {
+        joining = Kind.HARD; chosen.clear(); chosen += refs; find = ""
+        if (single(Store.items()).size < 2) { stopJoining(); Ui.tell(this, "Add the hard drives first", "Tap Use files where they are and pick all of them together. Nothing is copied.") }
+        else build()
     }
 
     /** Hands a new or tapped item over when one was asked for. */
@@ -120,10 +134,11 @@ class LibraryActivity : BaseActivity() {
     }
 
     private fun makeSet() {
-        if (chosen.size < 2) return toast("Choose at least two disks")
-        if (chosen.size > 20) return toast("A set can hold 20 disks at most")
-        val first = chosen.first().substringAfterLast('/').substringBeforeLast('.').replace(Regex("(?i)[ _-]*(\\(?dis[ck] ?(1|a).*)$"), "").ifBlank { "Game" }
-        Ui.ask(this, "Name for the set", first, "Create") { n -> val i = Store.makeSet(n, chosen.toList()); choosing = false; chosen.clear(); done(i) }
+        val hard = joining == Kind.HARD
+        if (chosen.size < 2) return toast(if (hard) "Choose at least two hard drives" else "Choose at least two disks")
+        if (chosen.size > 20) return toast("A set can hold 20 at most")
+        val first = if (hard) "My hard drives" else chosen.first().substringAfterLast('/').substringBeforeLast('.').replace(Regex("(?i)[ _-]*(\\(?dis[ck] ?(1|a).*)$"), "").ifBlank { "Game" }
+        Ui.ask(this, "Name for the set", first, "Create") { n -> val i = Store.makeSet(n, chosen.toList()); stopJoining(); done(i) }
     }
 
     private fun add() = pickFiles { uris ->
@@ -140,13 +155,34 @@ class LibraryActivity : BaseActivity() {
         }
     }
 
-    private fun linkFile() = launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")) { r ->
-        val u = r.data ?: return@launch
-        val n = Store.nameOf(u)
-        if (Store.kindOfName(n) == null) return@launch Ui.tell(this, "$n is not an Amiga file", "Its type is not one the emulator knows.")
-        if (Store.ext(n) in setOf("cue", "ccd", "mds", "m3u")) return@launch Ui.tell(this, "Pick the folder instead", "$n needs the files beside it. Use Add a folder and choose the folder it is in.")
-        if (Store.kindOfName(n) == Kind.FLOPPY) toast("The Amiga can write to the original. Floppy Write Protection in the settings stops that.")
-        Ui.busy(this, "Opening $n\u2026", { Store.link(u, false, r.flags) }) { l -> l.getOrNull()?.let { done(Store.item(it.ref)!!) } ?: cannot(n) }
+    private fun linkFiles() = launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)) { r ->
+        val c = r.clipData
+        val uris = if (c != null) (0 until c.itemCount).map { c.getItemAt(it).uri } else listOfNotNull(r.data)
+        class Got(val links: List<Link>, val sets: List<Item>, val lonely: List<String>, val no: List<String>, val odd: List<String>)
+        Ui.busy(this, "Opening\u2026", {
+            val names = uris.map { it to Store.nameOf(it) }
+            val odd = names.filter { Store.kindOfName(it.second) == null }.map { it.second }
+            val parts = names.filter { Store.ext(it.second) in setOf("cue", "ccd", "mds") }.map { it.second }
+            val m3u = names.filter { Store.ext(it.second) == "m3u" }
+            val no = ArrayList<String>()
+            val links = names.filter { (_, n) -> n !in odd && n !in parts && Store.ext(n) != "m3u" }.mapNotNull { (u, n) -> Store.link(u, false, r.flags) ?: run { no += n; null } }
+            // the files an M3U names have to be in the library by now
+            val sets = m3u.map { (u, n) -> n to Store.importSet(u) }
+            Got(links, sets.mapNotNull { it.second }, parts + sets.filter { it.second == null }.map { it.first }, no, odd)
+        }) { x ->
+            val g = x.getOrNull() ?: return@busy toast("The files could not be opened")
+            val links = g.links.sortedBy { it.name.lowercase() }.map { Store.item(it.ref)!! }
+            if (links.any { it.kind == Kind.FLOPPY }) toast("The Amiga can write to the originals. Floppy Write Protection in the settings stops that.")
+            when {
+                g.odd.isNotEmpty() -> { build(); Ui.tell(this, "Not an Amiga file", "${g.odd.joinToString()}: the emulator does not know this type.") }
+                g.no.isNotEmpty() -> { build(); cannot(g.no.joinToString()) }
+                g.lonely.isNotEmpty() -> { build(); Ui.tell(this, "The files it names are needed too", "${g.lonely.joinToString()} only names other files. Pick those together with it, or use Add a folder and choose the folder they are in. Nothing is copied.") }
+                g.sets.size == 1 -> done(g.sets[0])
+                g.sets.isEmpty() && links.size == 1 -> done(links[0])
+                g.sets.isEmpty() && links.size > 1 && links.all { it.kind == Kind.HARD } && (slot == null || slot == "hd") -> join(links.map { it.ref })
+                else -> build()
+            }
+        }
     }
 
     private fun cannot(n: String) = Ui.tell(this, "$n can't be used where it is", "This storage only allows copying. Use Add files instead.")
@@ -158,13 +194,15 @@ class LibraryActivity : BaseActivity() {
             val (l, images) = x.getOrNull() ?: return@busy copyFolder(u, n, true)
             val o = mutableListOf<Triple<String, String, () -> Unit>>()
             if (images.isNotEmpty()) o += Triple("Add the ${images.size} ${if (images.size == 1) "image" else "images"} in it", "Disks, CDs and games in this folder are used where they are and take no extra space.") {
-                Store.setSubs(l, images); if (images.size == 1) done(Store.item("${l.ref}/${images[0]}")!!) else build()
+                subs(l, images) { if (images.size == 1) done(Store.item("${l.ref}/${images[0]}")!!) else build() }
             }
-            o += Triple("Use the folder as a hard drive", "The Amiga sees the folder itself and can change what is in it.") { Store.setSubs(l, emptyList()); done(Store.item(l.ref)!!) }
+            o += Triple("Use the folder as a hard drive", "The Amiga sees the folder itself and can change what is in it.") { subs(l, emptyList()) { done(Store.item(l.ref)!!) } }
             o += Triple("Copy the folder in as a hard drive", "Takes extra space. Your original never changes.") { Store.unlink(l); copyFolder(u, n, false) }
             Ui.choose(this, n, o)
         }
     }
+
+    private fun subs(l: Link, images: List<String>, then: () -> Unit) = Ui.busy(this, "Opening\u2026", { Store.setSubs(l, images) }) { then() }
 
     private fun copyFolder(u: Uri, n: String, must: Boolean) {
         fun go() = Ui.busy(this, "Copying $n\u2026", { Store.importFolder(u) }) { c -> c.onSuccess { (i, k) -> toast("$k files copied"); done(i) }.onFailure { toast("The folder could not be copied"); build() } }

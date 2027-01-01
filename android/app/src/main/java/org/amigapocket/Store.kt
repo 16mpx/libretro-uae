@@ -26,8 +26,11 @@ class Item(val ref: String, val name: String, val kind: Kind, val file: File?, v
     val folder get() = file?.isDirectory ?: (link!!.tree && ref == link.ref)
 }
 
-/** An image or folder that is used where it is instead of being copied. subs are the images inside a folder, or empty for the folder itself. */
-class Link(val id: Int, val name: String, val uri: Uri, val tree: Boolean, val subs: List<String> = emptyList()) {
+/**
+ * An image or folder that is used where it is instead of being copied. subs are the images inside a folder, or empty for
+ * the folder itself, and lists says what the M3U files among them hold.
+ */
+class Link(val id: Int, val name: String, val uri: Uri, val tree: Boolean, val subs: List<String> = emptyList(), val lists: Map<String, Kind> = emptyMap()) {
     /** What the core sees: a path that front.c hands on to Sd. */
     val ref get() = "links/@$id/$name"
     val place: String get() {
@@ -79,6 +82,8 @@ object Store {
         }
         Native.setDirs(system.path, saves.path, File(root, "links").path)
         parse(Native.queryOptions() ?: throw IllegalStateException("The emulator core did not load"))
+        // folders added before M3U files were looked into
+        links().filter { l -> l.lists.isEmpty() && l.subs.any { ext(it) == "m3u" } }.let { old -> if (old.isNotEmpty()) Thread { old.forEach { setSubs(it, it.subs) } }.start() }
         Native.controllers()?.let { j ->
             val a = JSONArray(j)
             controllers = (0 until a.length()).map { p -> a.getJSONArray(p).let { t -> (0 until t.length()).map { t.getJSONArray(it).run { getInt(1) to getString(0) } } } }
@@ -305,7 +310,7 @@ object Store {
         if (ext(f.name) !in PACKED) return k
         return peeked.getOrPut(f.path + f.length() + f.lastModified()) {
             when (ext(f.name)) {
-                "m3u" -> f.readLines().firstOrNull { it.isNotBlank() && it[0] != '#' }?.let { kindOfName(it) }
+                "m3u" -> listKind("media/${f.name}", f.readLines())
                 "zip" -> runCatching {
                     ZipFile(f).use { z ->
                         val names = z.entries().asSequence().map { it.name }.toList()
@@ -324,7 +329,7 @@ object Store {
         media.listFiles()?.forEach { f -> if (!f.name.startsWith(".")) kindOf(f)?.let { out += Item("media/${f.name}", f.name, it, f, null) } }
         for (l in links()) {
             if (l.subs.isEmpty()) out += Item(l.ref, l.name, if (l.tree) Kind.HARD else kindOfName(l.name) ?: Kind.FLOPPY, null, l)
-            else l.subs.forEach { s -> out += Item("${l.ref}/$s", s.substringAfterLast('/'), kindOfName(s) ?: Kind.WHDLOAD, null, l) }
+            else l.subs.forEach { s -> out += Item("${l.ref}/$s", s.substringAfterLast('/'), l.lists[s] ?: kindOfName(s) ?: Kind.WHDLOAD, null, l) }
         }
         return out.sortedBy { it.name.lowercase() }
     }
@@ -332,7 +337,7 @@ object Store {
         if (ref == null) return null
         if (ref.startsWith("media/")) return File(root, ref).takeIf { it.exists() }?.let { f -> Item(ref, f.name, kindOf(f) ?: Kind.FLOPPY, f, null) }
         val l = links().firstOrNull { ref == it.ref || ref.startsWith(it.ref + "/") } ?: return null
-        return Item(ref, ref.substringAfterLast('/'), if (ref == l.ref && l.tree) Kind.HARD else kindOfName(ref) ?: Kind.WHDLOAD, null, l)
+        return Item(ref, ref.substringAfterLast('/'), if (ref == l.ref && l.tree) Kind.HARD else l.lists[ref.removePrefix(l.ref + "/")] ?: kindOfName(ref) ?: Kind.WHDLOAD, null, l)
     }
     fun path(ref: String) = File(root, ref).path
     fun refOf(path: String) = path.removePrefix(root.path + "/")
@@ -347,9 +352,94 @@ object Store {
     fun slotFor(k: Kind) = when (k) { Kind.FLOPPY -> "df0"; Kind.CD -> "cd"; else -> "hd" }
     fun connected(i: Int) = i == 0 || flag("con$i", false) || str("df$i") != null
 
-    /** Lines of a playlist as refs. */
-    fun setFiles(i: Item): List<String> = i.file?.takeIf { ext(it.name) == "m3u" }?.readLines()
-        ?.filter { it.isNotBlank() && it[0] != '#' }?.map { "media/" + it.substringBefore('|').trim() }?.filter { File(root, it).exists() } ?: emptyList()
+    // ---- sets: M3U files that name the disks or hard drives that belong together ----
+
+    fun isSet(i: Item) = !i.folder && ext(i.name) == "m3u"
+    private fun isName(line: String) = line.isNotBlank() && line.trim()[0] != '#'
+    private fun lines(i: Item): List<String> = if (!isSet(i)) emptyList() else (runCatching { i.file?.readText() ?: Sd.text(i.ref) }.getOrNull() ?: "").removePrefix("\uFEFF").lines()
+
+    private fun there(ref: String) = if (ref.startsWith("media/")) File(root, ref).exists() else Sd.exists(ref)
+    /** The same file name somewhere in the library, for lists that were made on another device. */
+    private fun named(n: String): String? {
+        val leaf = clean(n.replace('\\', '/').substringAfterLast('/'))
+        if (File(media, leaf).exists()) return "media/$leaf"
+        for (l in links()) {
+            if (l.subs.isEmpty()) { if (l.name.equals(leaf, true) && there(l.ref)) return l.ref }
+            else l.subs.firstOrNull { clean(it.substringAfterLast('/')).equals(leaf, true) && there("${l.ref}/$it") }?.let { return "${l.ref}/$it" }
+        }
+        return null
+    }
+
+    /** What a line of the set at this ref names, as a ref. Sets made here name files used in place by their ref, others by a path beside the list. */
+    private fun member(set: String, line: String): String? {
+        val n = line.substringBefore('|').trim().replace('\\', '/')
+        if (n.startsWith("links/@")) return n.takeIf { item(it) != null && there(it) } ?: named(n)
+        if (!n.startsWith("/") && !n.contains(':')) {
+            val out = ArrayList<String>()
+            for (x in (set.substringBeforeLast('/') + "/" + n).split('/')) when (x) { "", "." -> {}; ".." -> if (out.isNotEmpty()) out.removeAt(out.size - 1); else -> out += x }
+            val r = out.joinToString("/")
+            val home = if (set.startsWith("media/")) "media/" else set.split('/').take(3).joinToString("/") + "/"
+            if (r.startsWith(home) && there(r)) return r
+        }
+        return named(n)
+    }
+
+    private fun listKind(ref: String, l: List<String>): Kind? = l.firstOrNull { isName(it) }?.let { line ->
+        kindOfName(line.substringBefore('|').trim()) ?: if (member(ref, line)?.let { item(it)?.folder ?: Sd.isFolder(it) } == true) Kind.HARD else null
+    }
+
+    /** The files of a set as refs, without those that are gone. */
+    fun setFiles(i: Item): List<String> = lines(i).filter { isName(it) }.mapNotNull { member(i.ref, it) }
+
+    /** Names of files that are in the drives but can't be reached now. Takes a moment, because every link is tried. */
+    fun unreachable(): List<String> {
+        Sd.refresh() // a card may be back
+        val ok = HashMap<Int, Boolean>()
+        fun usable(ref: String) = item(ref)?.let { x -> x.link == null || ok.getOrPut(x.link.id) { Sd.usable(x.link) } } ?: false
+        return listOf("df0", "df1", "df2", "df3", "hd", "cd").mapNotNull { slot(it) }.flatMap { i ->
+            if (!usable(i.ref)) listOf(i.name)
+            else lines(i).filter { isName(it) }.mapNotNull { line -> if (member(i.ref, line)?.let { usable(it) } == true) null else line.substringBefore('|').trim().substringAfterLast('/') }
+        }.distinct()
+    }
+
+    /**
+     * The path of an item as the core can open it. A set whose files are not simply beside it is written out again with
+     * full paths, without files that can't be reached. Null when nothing of it is left.
+     */
+    fun corePath(i: Item): String? {
+        val l = lines(i)
+        if (l.none { isName(it) } || i.link == null && i.kind != Kind.HARD && l.all { !isName(it) || File(media, it.substringBefore('|').trim()).exists() }) return path(i.ref)
+        val ok = HashMap<Int, Boolean>()
+        var n = 0
+        val out = l.mapNotNull { line ->
+            if (!isName(line)) return@mapNotNull line
+            val m = member(i.ref, line)?.let { item(it) } ?: return@mapNotNull null
+            if (n >= 20 || m.link != null && !ok.getOrPut(m.link.id) { Sd.usable(m.link) }) return@mapNotNull null
+            n++
+            path(m.ref) + if ('|' in line) "|" + line.substringAfter('|') else ""
+        }
+        if (n == 0) return null
+        val f = File(File(root, "run").apply { deleteRecursively(); mkdirs() }, i.name)
+        f.writeText(out.joinToString("\n") + "\n")
+        return f.path
+    }
+
+    /** Keeps a picked M3U file whose files are used in place. Returns null when none of them is in the library. */
+    fun importSet(u: Uri): Item? {
+        val n = nameOf(u)
+        val l = app.contentResolver.openInputStream(u)!!.use { readCapped(it, 262144) }.toString(Charsets.UTF_8).removePrefix("\uFEFF").lines()
+        val refs = l.map { if (isName(it)) named(it.substringBefore('|').trim()) else null }
+        if (refs.all { it == null }) return null
+        return writeSet(n.substringBeforeLast('.'), l.mapIndexed { k, s -> refs[k]?.let { it.removePrefix("media/") + if ('|' in s) "|" + s.substringAfter('|') else "" } ?: s })
+    }
+
+    private fun writeSet(name: String, l: List<String>): Item {
+        var n = clean(name); var k = 2
+        while (File(media, "$n.m3u").exists()) n = clean(name) + " ${k++}"
+        File(media, "$n.m3u").writeText(l.joinToString("\n") + "\n")
+        return item("media/$n.m3u")!!
+    }
+    fun makeSet(name: String, refs: List<String>) = writeSet(name, refs.map { it.removePrefix("media/") })
 
     /** Files beside a CD description that belong to it. */
     private fun parts(f: File): List<File> {
@@ -407,14 +497,15 @@ object Store {
 
     // ---- links ----
     fun links(): List<Link> = JSONArray(str("links") ?: "[]").run { (0 until length()).map { getJSONObject(it) } }.map { o ->
-        Link(o.getInt("id"), o.getString("name"), Uri.parse(o.getString("uri")), o.getBoolean("tree"), o.optJSONArray("subs")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList())
+        Link(o.getInt("id"), o.getString("name"), Uri.parse(o.getString("uri")), o.getBoolean("tree"), o.optJSONArray("subs")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            o.optJSONObject("lists")?.let { a -> a.keys().asSequence().associateWith { Kind.valueOf(a.getString(it)) } } ?: emptyMap())
     }
-    private fun saveLinks(l: List<Link>) = put("links", JSONArray(l.map { JSONObject().put("id", it.id).put("name", it.name).put("uri", it.uri.toString()).put("tree", it.tree).put("subs", JSONArray(it.subs)) }).toString())
+    private fun saveLinks(l: List<Link>) = put("links", JSONArray(l.map { JSONObject().put("id", it.id).put("name", it.name).put("uri", it.uri.toString()).put("tree", it.tree).put("subs", JSONArray(it.subs)).put("lists", JSONObject(it.lists.mapValues { e -> e.value.name })) }).toString())
 
     fun treeName(u: Uri) = clean(DocumentsContract.getTreeDocumentId(u).substringAfterLast('/').substringAfterLast(':').ifEmpty { "Drive" })
 
     /** Keeps access to a picked file or folder. Returns null when it can only be copied, as with most cloud storage. */
-    fun link(u: Uri, tree: Boolean, flags: Int): Link? {
+    @Synchronized fun link(u: Uri, tree: Boolean, flags: Int): Link? {
         links().firstOrNull { it.uri == u }?.let { return it }
         val l = Link(num("nextLink", 1), if (tree) treeName(u) else nameOf(u), u, tree)
         val f = flags and RW
@@ -424,13 +515,17 @@ object Store {
         saveLinks(links() + l)
         return l
     }
-    fun setSubs(l: Link, subs: List<String>) { saveLinks(links().map { if (it.id == l.id) Link(l.id, l.name, l.uri, l.tree, subs) else it }); Sd.refresh() }
+    /** Reads the M3U files among the images, so not for the UI thread. */
+    @Synchronized fun setSubs(l: Link, subs: List<String>) {
+        val lists = subs.filter { ext(it) == "m3u" }.associateWith { s -> "${l.ref}/$s".let { r -> runCatching { listKind(r, (Sd.text(r) ?: "").removePrefix("\uFEFF").lines()) }.getOrNull() } ?: Kind.FLOPPY }
+        saveLinks(links().map { if (it.id == l.id) Link(l.id, l.name, l.uri, l.tree, subs, lists) else it }); Sd.refresh()
+    }
 
     private const val RW = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     private fun release(l: Link) = app.contentResolver.persistedUriPermissions.filter { it.uri == l.uri }.forEach {
         runCatching { app.contentResolver.releasePersistableUriPermission(l.uri, (if (it.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or (if (it.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)) }
     }
-    fun unlink(l: Link) {
+    @Synchronized fun unlink(l: Link) {
         for (k in listOf("df0", "df1", "df2", "df3", "hd", "cd")) str(k)?.let { if (it == l.ref || it.startsWith(l.ref + "/")) put(k, null) }
         saveLinks(links().filter { it.id != l.id })
         release(l); Sd.refresh()
@@ -474,12 +569,6 @@ object Store {
         put(880, 5, sum(880)); put(881, 0, sum(881))
         File(media, n).writeBytes(b.array())
         return item("media/$n")!!
-    }
-
-    fun makeSet(name: String, refs: List<String>): Item {
-        val f = File(media, clean(name) + ".m3u")
-        f.writeText(refs.joinToString("\n") { it.removePrefix("media/") } + "\n")
-        return item("media/${f.name}")!!
     }
 
     // ---- app settings ----
