@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.18)
+project(apfront C)
+add_library(apfront SHARED front.c)
+target_include_directories(apfront PRIVATE ${CMAKE_SOURCE_DIR}/../../../../../libretro-common/include)
+target_compile_options(apfront PRIVATE -O2 -Wall)
+target_link_options(apfront PRIVATE -Wl,-z,max-page-size=16384)
+target_link_libraries(apfront GLESv2 log dl z)

@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Amiga Pocket</string>
+    <color name="case_plastic">#FFDAD4C5</color>
+    <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#FFDAD4C5</item>
+        <item name="android:colorAccent">#FF0A57A8</item>
+        <item name="android:windowBackground">@color/case_plastic</item>
+        <item name="android:statusBarColor">#FFDAD4C5</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Emu" parent="App">
+        <item name="android:windowFullscreen">true</item>
+    </style>
+    <style name="Dialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#FF0A57A8</item>
+        <item name="android:colorBackground">#FFF3F0E6</item>
+        <item name="android:textColorPrimary">#FF2B2C30</item>
+    </style>
+    <style name="Sheet" parent="@android:style/Theme.Material.Light.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+    <item type="id" name="home_list"/>
+</resources>

@@ -14,6 +14,8 @@
 #include "uae.h"
 #include "fsdb.h"
 
+extern int fsdb_stat(const char *name, struct stat *st); /* fsdb_host.c */
+
 /* these are deadly (but I think allowed on the Amiga): */
 #define NUM_EVILCHARS 9
 static TCHAR evilchars[NUM_EVILCHARS] = { '%', '\\', '*', '?', '\"', '/', '<', '>', '|' };
@@ -190,7 +192,7 @@ static uae_u32 filesys_parse_mask(uae_u32 mask)
 int fsdb_exists (const char *nname)
 {
     struct stat statbuf;
-    return (stat (nname, &statbuf) != -1);
+    return (fsdb_stat (nname, &statbuf) != -1);
 }
 #else
 /* Return nonzero for any name we can't create on the native filesystem.  */
@@ -212,7 +214,7 @@ int fsdb_fill_file_attrs (a_inode *base, a_inode *aino)
 {
 	struct stat statbuf;
 	/* This really shouldn't happen...  */
-	if (stat (aino->nname, &statbuf) == -1)
+	if (fsdb_stat (aino->nname, &statbuf) == -1)
 		return 0;
 	aino->dir = S_ISDIR (statbuf.st_mode) ? 1 : 0;
 	aino->amigaos_mode = ((S_IXUSR & statbuf.st_mode ? 0 : A_FIBF_EXECUTE)
@@ -238,7 +240,7 @@ int fsdb_set_file_attrs (a_inode *aino)
     int mask = aino->amigaos_mode;
     int mode;
 
-    if (stat (aino->nname, &statbuf) == -1)
+    if (fsdb_stat (aino->nname, &statbuf) == -1)
 	return ERROR_OBJECT_NOT_AROUND;
 
     mode = statbuf.st_mode;
