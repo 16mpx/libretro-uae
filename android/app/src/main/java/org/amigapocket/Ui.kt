@@ -138,6 +138,25 @@ object Ui {
             .setNegativeButton("Cancel", null).show()
     }
 
+    /** The same for unpacking, with a bar and a way out. */
+    fun <T> unpacking(a: Activity, what: String, work: () -> T, done: (Result<T>) -> Unit) {
+        Archive.start()
+        val bar = android.widget.ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; isIndeterminate = true }
+        val note = text(a, " ", 14f, SOFT)
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(8), a.dp(24), 0); add(bar); add(note, 4) }
+        val d = AlertDialog.Builder(a, R.style.Dialog).setTitle(what).setView(col).setNegativeButton("Cancel") { _, _ -> Archive.stop = true }.setCancelable(false).show()
+        val tick = object : Runnable { override fun run() {
+            val t = Archive.total; val n = Archive.done
+            bar.isIndeterminate = n == 0L || t == 0L
+            // a 7Z has to be unpacked from the start of a block, so it can pass more than what was asked for
+            if (n > t) { bar.isIndeterminate = true; note.text = "Looking for it in the file: ${n / 1048576} MB" }
+            else if (t > 0) { bar.progress = (n * 1000 / t).toInt(); note.text = if (t > 2_000_000) "${n / 1048576} of ${t / 1048576} MB" else " " }
+            note.postDelayed(this, 200)
+        } }
+        note.post(tick)
+        Thread { val r = runCatching(work); a.runOnUiThread { if (!a.isDestroyed) { note.removeCallbacks(tick); d.dismiss(); done(r) } } }.start()
+    }
+
     /** Runs slow file work off the UI thread with a small "please wait" dialog. */
     fun <T> busy(a: Activity, what: String, work: () -> T, done: (Result<T>) -> Unit) {
         val d = Dialog(a, R.style.Dialog).apply { setContentView(text(a, what).apply { setPadding(a.dp(28), a.dp(24), a.dp(28), a.dp(24)) }); setCancelable(false); show() }

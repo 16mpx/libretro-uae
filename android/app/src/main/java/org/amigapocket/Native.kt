@@ -44,6 +44,12 @@ object Native {
     @JvmStatic external fun glInit()
     @JvmStatic external fun glDraw(w: Int, h: Int, filter: Int, scale: Int)
     @JvmStatic external fun aspect(): Float
+
+    // 7Z files, from any thread
+    @JvmStatic external fun sevenList(fd: Int): String?
+    @JvmStatic external fun sevenExtract(fd: Int, files: IntArray, to: IntArray): Int
+    /** Called by sevenExtract with the bytes unpacked since the last time. False stops it. */
+    @JvmStatic fun step(bytes: Long): Boolean = Archive.step(bytes)
 }
 
 /** libretro joypad bit positions and the key codes used outside the keyboard table. */

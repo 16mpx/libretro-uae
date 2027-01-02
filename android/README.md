@@ -11,6 +11,10 @@ The design comes from ST Pocket, the app for the hatariB core.
 - **Floppy disks:** ADF, ADZ, DMS, FDI, RAW, IPF, M3U, ZIP and 7Z, in DF0 to DF3. IPF also needs `capsimg.so`, which its licence
   does not let us bundle; add it in the settings.
 - **Hard drives and games:** HDF, HDZ and folders, WHDLoad games as LHA or SLAVE, and `.uae` files.
+- **Big ZIP and 7Z collections:** under *Library* or any drive, tap *Open a ZIP or 7Z and choose from it* and pick the
+  file once. It stays where it is and in the library, and the app shows what is in it: folders, a search, and archives
+  inside the archive. Only the disk you tap is unpacked, as a copy in the app, so the Amiga can save on it. *Choose
+  several* makes a set of the disks of one game. 7Z files packed with PPMd or a password can't be opened.
 - **Several hard drives at once:** under *Hard drive*, tap *Use files where they are*, pick all the images together and
   put them in order: the first becomes DH0, the next DH1 and so on. An M3U file with one image name per line works too,
   picked together with its images or from its folder. Only the list is stored in the app, never the images.
@@ -25,7 +29,7 @@ The design comes from ST Pocket, the app for the hatariB core.
   screen, and every version of it, keeps its own System, Video, Audio and Media settings, and what is in its drives.
   The controls, button mapping, picture filter and volume are shared.
 
-**Download:** [Amiga-Pocket-1.4.apk](release/Amiga-Pocket-1.4.apk)
+**Download:** [Amiga-Pocket-1.5.apk](release/Amiga-Pocket-1.5.apk)
 
 ## Known limits
 
@@ -62,6 +66,8 @@ An update only installs over an existing copy when both are signed with the same
 | Path | What it does |
 | --- | --- |
 | `app/src/main/cpp/front.c` | Loads the core, draws its picture and passes on sound, input, disks and files |
+| `app/src/main/cpp/seven.c` | Lists and unpacks 7Z files, with the core's own LZMA SDK in `../deps/7zip` |
+| `app/src/main/java/org/amigapocket/Archive.kt` | Reads ZIP and 7Z files; `ArchiveActivity.kt` is the screen that looks through them |
 | `app/src/main/java/org/amigapocket/Sd.kt` | Reads and writes files that are used where they are, through Android's document provider |
 | `app/src/main/java/org/amigapocket/` | The app itself |
 | `../libretro/libretro-core.c` | `retro_ext_*`: extra functions the core exports for the app, such as the four floppy drives |

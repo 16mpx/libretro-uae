@@ -5,7 +5,8 @@
     <!-- Without this, files used in place can be out of reach after an update of the app -->
     <queries><intent><action android:name="android.content.action.DOCUMENTS_PROVIDER"/></intent></queries>
     <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/App"
-        android:allowBackup="true" android:appCategory="game" android:largeHeap="true" android:hardwareAccelerated="true">
+        android:allowBackup="true" android:appCategory="game" android:largeHeap="true" android:hardwareAccelerated="true"
+        android:enableOnBackInvokedCallback="false">
         <activity android:name=".HomeActivity" android:exported="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -15,7 +16,10 @@
         <activity android:name=".EmuActivity" android:exported="false" android:theme="@style/Emu" android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"/>
         <activity android:name=".OptionsActivity" android:exported="false"/>
-        <activity android:name=".LibraryActivity" android:exported="false"/>
+        <activity android:name=".LibraryActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"/>
+        <activity android:name=".ArchiveActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"/>
         <activity android:name=".KickActivity" android:exported="false"/>
     </application>
 </manifest>
