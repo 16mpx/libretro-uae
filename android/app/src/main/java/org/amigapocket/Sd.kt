@@ -102,6 +102,7 @@ object Sd {
     fun exists(ref: String) = runCatching { stat(inner(ref)) != -1L }.getOrDefault(false)
     fun isFolder(ref: String) = runCatching { stat(inner(ref)) == -2L }.getOrDefault(false)
     fun stream(ref: String): java.io.FileInputStream? = open(inner(ref), 0).let { fd -> if (fd < 0) null else android.os.ParcelFileDescriptor.AutoCloseInputStream(android.os.ParcelFileDescriptor.adoptFd(fd)) }
+    fun descriptor(ref: String): android.os.ParcelFileDescriptor? = runCatching { open(inner(ref), 0) }.getOrDefault(-1).let { fd -> if (fd < 0) null else android.os.ParcelFileDescriptor.adoptFd(fd) }
     /** A small text file, such as an M3U list. */
     fun text(ref: String): String? {
         return (stream(ref) ?: return null).use { i ->

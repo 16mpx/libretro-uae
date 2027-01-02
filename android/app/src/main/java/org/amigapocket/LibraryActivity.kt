@@ -13,7 +13,7 @@ import org.amigapocket.Ui.toast
 /** Everything that goes into a drive. With "pick" set to a slot it returns one item, otherwise it manages the collection. */
 class LibraryActivity : BaseActivity() {
     private val slot by lazy { intent.getStringExtra("pick") }
-    private val kinds get() = when { slot == null -> Kind.values().toList(); slot!!.startsWith("df") -> listOf(Kind.FLOPPY); slot == "cd" -> listOf(Kind.CD); else -> listOf(Kind.HARD, Kind.WHDLOAD, Kind.CONFIG) }
+    private val kinds get() = Kind.of(slot)
     private var tab: Kind? = null
     private var find = ""
     private val chosen = LinkedHashSet<String>()
@@ -24,7 +24,7 @@ class LibraryActivity : BaseActivity() {
     companion object {
         fun slotName(s: String) = when (s) { "hd" -> "Hard drive"; "cd" -> "CD drive"; else -> s.uppercase() }
         fun icon(i: Item) = when {
-            i.folder || i.name.endsWith(".m3u", true) -> R.drawable.ic_folder
+            i.folder || i.name.endsWith(".m3u", true) || i.kinds.size > 1 -> R.drawable.ic_folder
             i.kind == Kind.FLOPPY -> R.drawable.ic_disk; i.kind == Kind.HARD -> R.drawable.ic_hard
             i.kind == Kind.WHDLOAD -> R.drawable.ic_play; i.kind == Kind.CD -> R.drawable.ic_cd; else -> R.drawable.ic_settings
         }
@@ -35,6 +35,8 @@ class LibraryActivity : BaseActivity() {
         tab = kinds.singleOrNull() ?: s?.getString("tab")?.let { Kind.valueOf(it) }
         build()
     }
+    // staying as it is keeps the answer of a picker or of an open ZIP when the tablet is turned
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); build() }
     override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putString("tab", tab?.name) }
 
     private fun build() {
@@ -48,14 +50,15 @@ class LibraryActivity : BaseActivity() {
                 else "Tap the disks of one game in order. The first four go into DF0 to DF3, and all of them can be swapped while playing.", 14f, Ui.SOFT), 8)
         } else {
             pair(Ui.button(this, "Add files", R.drawable.ic_plus, true) { add() }, Ui.button(this, "Add a folder", R.drawable.ic_folder) { addFolder() })
+            col.add(Ui.button(this, "Open a ZIP or 7Z and choose from it", R.drawable.ic_search) { openPacked() }, 8)
             pair(Ui.button(this, "Use files where they are", R.drawable.ic_check) { linkFiles() },
                 if (slot == "hd") Ui.button(this, "Join hard drives", R.drawable.ic_hard) { join() } else if (Kind.FLOPPY !in kinds) TextView(this) else Ui.button(this, "Blank disk", R.drawable.ic_disk) { Ui.ask(this, "Name for the blank disk", "Empty", "Create") { done(Store.newBlankDisk(it)) } })
         }
-        val all = Store.items().filter { it.kind in kinds }
+        val all = Store.items().filter { i -> i.kinds.any { it in kinds } }
         if (kinds.size > 1 && !choosing) {
             val chips = LinearLayout(this)
             for (k in listOf<Kind?>(null) + kinds) {
-                val n = if (k == null) all.size else all.count { it.kind == k }
+                val n = if (k == null) all.size else all.count { k in it.kinds }
                 chips.addView(TextView(this).apply {
                     val on = tab == k
                     text = "${k?.title ?: "All"} $n"; textSize = 14f; gravity = android.view.Gravity.CENTER; setTextColor(if (on) 0xFFFFFFFF.toInt() else Ui.INK)
@@ -65,7 +68,7 @@ class LibraryActivity : BaseActivity() {
             }
             col.add(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, 12)
         }
-        var list = all.filter { tab == null || it.kind == tab }
+        var list = all.filter { tab == null || tab in it.kinds }
         if (choosing) list = single(all)
         if (list.size > 12 || find.isNotEmpty()) col.add(Ui.row(this, if (find.isEmpty()) "Search" else "Search: $find", null, R.drawable.ic_search) {
             if (find.isNotEmpty()) { find = ""; build() } else Ui.ask(this, "Search", "", "Search") { find = it; build() }
@@ -84,8 +87,7 @@ class LibraryActivity : BaseActivity() {
             val r = Ui.row(this, (if (at >= 0) "${at + 1}.  " else "") + (if (i.folder) i.name else i.name.substringBeforeLast('.')), sub, if (at >= 0) R.drawable.ic_check else icon(i)) {
                 when {
                     choosing -> { if (!chosen.remove(i.ref)) chosen += i.ref; build() }
-                    slot != null -> done(i)
-                    else -> options(i)
+                    else -> open(i)
                 }
             }
             if (!choosing) r.addView(Ui.icon(this, R.drawable.ic_more, "More for ${i.name}", Ui.SOFT) { options(i) }, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -104,11 +106,42 @@ class LibraryActivity : BaseActivity() {
 
     /** Hands a new or tapped item over when one was asked for. */
     private fun done(i: Item) {
-        if (slot != null && i.kind in kinds) { setResult(RESULT_OK, Intent().putExtra("ref", i.ref)); finish() } else build()
+        if (slot != null && i.kinds.any { it in kinds }) { setResult(RESULT_OK, Intent().putExtra("ref", i.ref)); finish() } else build()
+    }
+
+    private fun take(i: Item) = if (slot != null) done(i) else options(i)
+
+    /** Uses an item, or looks through it first when it is a ZIP or 7Z with more than one thing in it. */
+    private fun open(i: Item) {
+        if (i.folder || !Archive.isArchive(i.name)) return take(i)
+        Ui.busy(this, "Looking into ${i.name}\u2026", { Archive.of(i).list().also { Store.notePack(i.ref, Archive.kinds(it)) } }) { r ->
+            val l = r.getOrElse { build(); return@busy Ui.tell(this, "${i.name} can't be opened", (it as? ArchiveError)?.message ?: "It is damaged or not complete.") }
+            if (Archive.whole(l)) { val now = Store.item(i.ref) ?: i; if (slot == null || now.kinds.any { it in kinds }) take(now) else { build(); toast("There is nothing for ${slotName(slot!!)} in it") } }
+            else { Archive.seen = i.ref to l; look(i) }
+        }
+    }
+    private fun look(i: Item) {
+        build()
+        launch(Intent(this, ArchiveActivity::class.java).putExtra("ref", i.ref).putExtra("pick", slot)) { r -> Store.item(r.getStringExtra("ref"))?.let { build(); take(it) } }
+    }
+
+    /** Picks an archive once. It stays where it is and in the library, so from then on everything in it is found in the app. */
+    private fun openPacked() = launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")) { r ->
+        val u = r.data ?: return@launch
+        val n = Store.nameOf(u)
+        if (!Archive.isArchive(n)) return@launch Ui.tell(this, "Not a ZIP or 7Z", "$n: use Add files or Use files where they are for other files.")
+        Ui.busy(this, "Opening $n\u2026", { Store.link(u, false, r.flags) }) { x ->
+            val l = x.getOrNull()
+            if (l != null) return@busy open(Store.item(l.ref)!!)
+            Ui.confirm(this, "Copy $n?", "This storage can't be used directly, so the whole file has to be copied into the app first.", "Copy") {
+                Ui.busy(this, "Copying $n\u2026", { Store.add(listOf(u)).first[0] }) { c -> c.onSuccess { open(it) }.onFailure { build(); toast("The file could not be copied. Is there enough free space?") } }
+            }
+        }
     }
 
     private fun options(i: Item) {
         val items = mutableListOf<Pair<String, () -> Unit>>()
+        if (!i.folder && Archive.isArchive(i.name)) items += "Look inside" to { look(i) }
         if (slot == null) {
             val s = Store.slotFor(i.kind)
             fun put(k: String) { Store.setSlot(k, i.ref); toast("${slotName(k)} of ${Store.modelTitle()}: ${i.name}") }
@@ -144,7 +177,7 @@ class LibraryActivity : BaseActivity() {
         val hard = joining == Kind.HARD
         if (chosen.size < 2) return toast(if (hard) "Choose at least two hard drives" else "Choose at least two disks")
         if (chosen.size > 20) return toast("A set can hold 20 at most")
-        val first = if (hard) "My hard drives" else chosen.first().substringAfterLast('/').substringBeforeLast('.').replace(Regex("(?i)[ _-]*(\\(?dis[ck] ?(1|a).*)$"), "").ifBlank { "Game" }
+        val first = if (hard) "My hard drives" else Store.setName(chosen.first())
         Ui.ask(this, "Name for the set", first, "Create") { n -> val i = Store.makeSet(n, chosen.toList()); stopJoining(); done(i) }
     }
 
@@ -156,7 +189,7 @@ class LibraryActivity : BaseActivity() {
                 else toast(listOfNotNull(if (ok.isNotEmpty()) "Added ${ok.size} ${if (ok.size == 1) "item" else "items"}" else null,
                     if (bad.isNotEmpty()) "Not an Amiga file: ${bad.joinToString()}" else null).joinToString("\n").ifEmpty { "Added" })
                 val one = ok.singleOrNull()
-                if (one != null && gone.isEmpty() && slot != null) return@busy done(one)
+                if (one != null && gone.isEmpty() && (slot != null || Archive.isArchive(one.name))) return@busy open(one)
             }.onFailure { toast("The files could not be read. Is there enough free space?") }
             build()
         }
@@ -185,7 +218,7 @@ class LibraryActivity : BaseActivity() {
                 g.no.isNotEmpty() -> { build(); cannot(g.no.joinToString()) }
                 g.lonely.isNotEmpty() -> { build(); Ui.tell(this, "The files it names are needed too", "${g.lonely.joinToString()} only names other files. Pick those together with it, or use Add a folder and choose the folder they are in. Nothing is copied.") }
                 g.sets.size == 1 -> done(g.sets[0])
-                g.sets.isEmpty() && links.size == 1 -> done(links[0])
+                g.sets.isEmpty() && links.size == 1 -> if (Archive.isArchive(links[0].name)) open(links[0]) else done(links[0])
                 g.sets.isEmpty() && links.size > 1 && links.all { it.kind == Kind.HARD } && (slot == null || slot == "hd") -> join(links.map { it.ref })
                 else -> build()
             }

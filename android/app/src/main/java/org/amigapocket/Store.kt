@@ -19,10 +19,17 @@ class Opt(val key: String, val title: String, val info: String, val cat: String,
 }
 class OptCat(val key: String, val title: String, val info: String)
 
-enum class Kind(val title: String) { FLOPPY("Floppy disks"), HARD("Hard drives"), WHDLOAD("WHDLoad"), CD("CDs"), CONFIG("Configurations") }
+enum class Kind(val title: String) { FLOPPY("Floppy disks"), HARD("Hard drives"), WHDLOAD("WHDLoad"), CD("CDs"), CONFIG("Configurations");
+    companion object {
+        /** What fits in a drive, or everything when none is named. */
+        fun of(slot: String?): List<Kind> = when { slot == null -> values().toList(); slot.startsWith("df") -> listOf(FLOPPY); slot == "cd" -> listOf(CD); else -> listOf(HARD, WHDLOAD, CONFIG) }
+    }
+}
 
 /** Something that can go into a drive. The ref is its path below the app's files folder. */
 class Item(val ref: String, val name: String, val kind: Kind, val file: File?, val link: Link?) {
+    /** A ZIP or 7Z can hold things for several drives. */
+    val kinds: Set<Kind> by lazy { (if (Archive.isArchive(name)) Store.pack(ref) else null) ?: setOf(kind) }
     val folder get() = file?.isDirectory ?: (link!!.tree && ref == link.ref)
 }
 
@@ -354,6 +361,7 @@ object Store {
     }
 
     private val peeked = HashMap<String, Kind>()
+    private fun linkKind(ref: String) = (if (Archive.isArchive(ref)) pack(ref)?.minOrNull() else null) ?: kindOfName(ref)
     private fun kindOf(f: File): Kind? {
         if (f.isDirectory) return Kind.HARD
         val k = kindOfName(f.name) ?: return null
@@ -361,6 +369,7 @@ object Store {
         return peeked.getOrPut(f.path + f.length() + f.lastModified()) {
             when (ext(f.name)) {
                 "m3u" -> listKind("media/${f.name}", f.readLines())
+                "7z" -> pack("media/${f.name}")?.minOrNull()
                 "zip" -> runCatching {
                     ZipFile(f).use { z ->
                         val names = z.entries().asSequence().map { it.name }.toList()
@@ -378,8 +387,8 @@ object Store {
         val out = ArrayList<Item>()
         media.listFiles()?.forEach { f -> if (!f.name.startsWith(".")) kindOf(f)?.let { out += Item("media/${f.name}", f.name, it, f, null) } }
         for (l in links()) {
-            if (l.subs.isEmpty()) out += Item(l.ref, l.name, if (l.tree) Kind.HARD else kindOfName(l.name) ?: Kind.FLOPPY, null, l)
-            else l.subs.forEach { s -> out += Item("${l.ref}/$s", s.substringAfterLast('/'), l.lists[s] ?: kindOfName(s) ?: Kind.WHDLOAD, null, l) }
+            if (l.subs.isEmpty()) out += Item(l.ref, l.name, if (l.tree) Kind.HARD else linkKind(l.ref) ?: Kind.FLOPPY, null, l)
+            else l.subs.forEach { s -> out += Item("${l.ref}/$s", s.substringAfterLast('/'), l.lists[s] ?: linkKind("${l.ref}/$s") ?: Kind.WHDLOAD, null, l) }
         }
         return out.sortedBy { it.name.lowercase() }
     }
@@ -387,7 +396,7 @@ object Store {
         if (ref == null) return null
         if (ref.startsWith("media/")) return File(root, ref).takeIf { it.exists() }?.let { f -> Item(ref, f.name, kindOf(f) ?: Kind.FLOPPY, f, null) }
         val l = links().firstOrNull { ref == it.ref || ref.startsWith(it.ref + "/") } ?: return null
-        return Item(ref, ref.substringAfterLast('/'), if (ref == l.ref && l.tree) Kind.HARD else l.lists[ref.removePrefix(l.ref + "/")] ?: kindOfName(ref) ?: Kind.WHDLOAD, null, l)
+        return Item(ref, ref.substringAfterLast('/'), if (ref == l.ref && l.tree) Kind.HARD else l.lists[ref.removePrefix(l.ref + "/")] ?: linkKind(ref) ?: Kind.WHDLOAD, null, l)
     }
     fun path(ref: String) = File(root, ref).path
     fun refOf(path: String) = path.removePrefix(root.path + "/")
@@ -518,6 +527,7 @@ object Store {
     fun delete(i: Item) {
         changeSlots { if (it == i.ref) null else it }
         if (i.link != null) return unlink(i.link)
+        forget(i.name)
         i.file!!.let { f -> if (i.kind == Kind.CD) parts(f).forEach { it.delete() }; f.deleteRecursively() }
     }
 
@@ -526,6 +536,8 @@ object Store {
         val to = File(media, clean(name) + if (f.isDirectory || f.extension.isEmpty()) "" else "." + f.extension)
         if (to.exists() || !f.renameTo(to)) return false
         changeSlots { if (it == i.ref) "media/${to.name}" else it }
+        origins()[f.name]?.let { put("origins", JSONObject(origins() - f.name + (to.name to it)).toString()) }
+        pack(i.ref)?.let { notePack("media/${to.name}", it) }
         // sets name their disks, so they have to follow
         media.listFiles { m -> ext(m.name) == "m3u" }?.forEach { m ->
             val l = m.readLines()
@@ -536,6 +548,7 @@ object Store {
 
     fun copyIn(u: Uri, folder: File, name: String = nameOf(u)): File {
         val f = File(folder, clean(name))
+        if (folder == media) forget(f.name)
         val tmp = File(folder, ".${f.name}.part")
         try {
             app.contentResolver.openInputStream(u)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
@@ -557,6 +570,113 @@ object Store {
         }
         return ok to bad
     }
+
+    // ---- ZIP and 7Z files with many things in them ----
+
+    /** What an archive was seen to hold, so the library can offer it for the right drives without opening it. */
+    private var packs: HashMap<String, Set<Kind>>? = null
+    @Synchronized private fun packs() = packs ?: HashMap<String, Set<Kind>>().also { m ->
+        val o = JSONObject(str("packs") ?: "{}")
+        for (k in o.keys()) m[k] = o.getString(k).split(' ').map { Kind.valueOf(it) }.toSet()
+        packs = m
+    }
+    @Synchronized fun pack(ref: String): Set<Kind>? = packs()[ref]
+    @Synchronized fun notePack(ref: String, kinds: Set<Kind>) {
+        if (kinds.isEmpty() || packs()[ref] == kinds) return
+        packs()[ref] = kinds
+        put("packs", JSONObject(packs().mapValues { e -> e.value.joinToString(" ") { it.name } }).toString())
+    }
+
+    /** Which copies in the library came out of an archive: file name to Archive.Entry.key. */
+    private fun origins(): Map<String, String> = JSONObject(str("origins") ?: "{}").let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
+    /** The same the other way round, with refs, for those that are still there. */
+    fun unpacked(): Map<String, String> = origins().filter { File(media, it.key).exists() }.entries.associate { it.value to "media/${it.key}" }
+    @Synchronized private fun cameFrom(l: Map<String, String>) = put("origins", JSONObject(origins().filter { File(media, it.key).exists() } + l).toString())
+    /** A file of this name is going, or another takes its place. */
+    @Synchronized private fun forget(name: String) {
+        origins().let { if (name in it) put("origins", JSONObject(it - name).toString()) }
+        if (packs().remove("media/$name") != null) put("packs", JSONObject(packs().mapValues { e -> e.value.joinToString(" ") { it.name } }).toString())
+    }
+
+    private fun freeName(n: String, taken: Set<String> = emptySet()): String {
+        val base = clean(n).substringBeforeLast('.'); val x = clean(n).substringAfterLast('.', ""); var k = 2
+        var r = clean(n)
+        while (File(media, r).exists() || r in taken) r = "$base ${k++}.$x"
+        return r
+    }
+    private fun cueNames(s: String) = Regex("FILE\\s+\"?(.*?)\"?\\s+(BINARY|MOTOROLA|WAVE|MP3|FLAC|OGG)", RegexOption.IGNORE_CASE).findAll(s).map { it.groupValues[1].substringAfterLast('/').substringAfterLast('\\') }.toSet()
+
+    private fun scratch() = File(app.cacheDir, "unpack").apply { deleteRecursively(); mkdirs() }
+
+    /**
+     * Copies files out of an archive into the library, each with what belongs to it. One that came out before is used again
+     * as it is now, with what the Amiga saved on it. all is everything in the archive.
+     */
+    fun unpack(a: Archive, all: List<Archive.Entry>, picks: List<Archive.Entry>): List<Item> {
+        val had = unpacked()
+        val jobs = ArrayList<Pair<Archive.Entry, File>>(); val from = HashMap<String, String>(); val names = HashSet<String>()
+        fun beside(e: Archive.Entry, leaf: String) = all.firstOrNull { it.dir == e.dir && it.leaf.equals(leaf, true) }
+        val out = picks.map { e -> had[e.key] ?: when (ext(e.path)) {
+            "slave" -> "media/" + packGame(a, all, e)
+            "m3u" -> {
+                val t = File(scratch(), "list")
+                a.extract(listOf(e to t))
+                val l = t.readText().removePrefix("\uFEFF").lines().filter { isName(it) }.map { it.substringBefore('|').trim().replace('\\', '/').substringAfterLast('/') }
+                val disks = l.map { beside(e, it) ?: throw ArchiveError("$it, which the list names, is not beside it.") }
+                if (disks.isEmpty() || disks.any { !it.image }) throw ArchiveError("The list names nothing that can be used.")
+                makeSet(e.leaf.substringBeforeLast('.'), unpack(a, all, disks).map { it.ref }).ref.also { cameFrom(mapOf(it.removePrefix("media/") to e.key)) }
+            }
+            in CD -> {
+                // a CD description names its files exactly, so all of them keep their names
+                val parts = if (ext(e.path) == "cue") {
+                    val t = File(scratch(), "cue")
+                    a.extract(listOf(e to t))
+                    cueNames(t.readText()).map { n -> n to (beside(e, n) ?: throw ArchiveError("$n, which belongs to this CD, is not beside it.")) }
+                } else if (ext(e.path) in setOf("ccd", "mds")) all.filter { it.dir == e.dir && ext(it.path) in PARTS && it.leaf.substringBeforeLast('.').equals(e.leaf.substringBeforeLast('.'), true) }.map { it.leaf to it } else emptyList()
+                for ((n, p) in listOf(clean(e.leaf) to e) + parts) {
+                    if (File(media, n).exists() && had[p.key] != "media/$n" || n in names) throw ArchiveError("Another file called $n is in the library. Delete that one first.")
+                    if (!File(media, n).exists()) { jobs += p to File(media, n); names += n; from[n] = p.key }
+                }
+                "media/" + clean(e.leaf)
+            }
+            else -> freeName(e.leaf, names).let { n -> jobs += e to File(media, n); names += n; from[n] = e.key; "media/$n" }
+        } }
+        a.extract(jobs)
+        cameFrom(from)
+        return out.map { item(it)!! }
+    }
+
+    /** A WHDLoad game that lies open in an archive becomes a ZIP of its own, which is how the core takes it. */
+    private fun packGame(a: Archive, all: List<Archive.Entry>, e: Archive.Entry): String {
+        val top = e.dir.substringAfterLast('/').ifEmpty { e.leaf.substringBeforeLast('.') }
+        val l = all.filter { if (e.dir.isEmpty()) true else it.path.startsWith(e.dir + "/") || it.path.equals(e.dir + ".info", true) }
+        val tmp = scratch()
+        a.extract(l.mapIndexed { k, x -> x to File(tmp, "$k") })
+        val n = freeName("$top.zip"); val part = File(media, ".$n.part")
+        try {
+            java.util.zip.ZipOutputStream(part.outputStream().buffered()).use { z ->
+                z.setLevel(1)
+                l.forEachIndexed { k, x ->
+                    z.putNextEntry(java.util.zip.ZipEntry(if (e.dir.isEmpty()) "$top/${x.path}" else top + x.path.substring(e.dir.length)))
+                    File(tmp, "$k").inputStream().use { it.copyTo(z) }; z.closeEntry()
+                }
+            }
+            if (!part.renameTo(File(media, n))) throw java.io.IOException(n)
+        } finally { part.delete(); tmp.deleteRecursively() }
+        cameFrom(mapOf(n to e.key))
+        return n
+    }
+
+    /** Keeps an archive that was in another one, such as a WHDLoad game, as it is. */
+    fun keepPacked(f: File, e: Archive.Entry): Item {
+        val n = freeName(e.leaf); val part = File(media, ".$n.part")
+        try { f.copyTo(part, true); if (!part.renameTo(File(media, n))) throw java.io.IOException(n) } finally { part.delete() }
+        cameFrom(mapOf(n to e.key))
+        return item("media/$n")!!
+    }
+
+    /** What a set that starts with this file could be called. */
+    fun setName(ref: String) = ref.substringAfterLast('/').substringBeforeLast('.').replace(Regex("(?i)[ _-]*(\\(?dis[ck] ?(1|a).*)$"), "").ifBlank { "Game" }
 
     // ---- links ----
     fun links(): List<Link> = JSONArray(str("links") ?: "[]").run { (0 until length()).map { getJSONObject(it) } }.map { o ->
