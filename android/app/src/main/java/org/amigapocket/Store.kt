@@ -92,6 +92,7 @@ object Store {
         Native.setDirs(system.path, saves.path, File(root, "links").path)
         parse(Native.queryOptions() ?: throw IllegalStateException("The emulator core did not load"))
         if (!prefs.getBoolean("ownSettings", false)) splitSettings()
+        if (!prefs.getBoolean("ownDrives", false)) splitDrives()
         // folders added before M3U files were looked into
         links().filter { l -> l.lists.isEmpty() && l.subs.any { ext(it) == "m3u" } }.let { old -> if (old.isNotEmpty()) Thread { old.forEach { setSubs(it, it.subs) } }.start() }
         Native.controllers()?.let { j ->
@@ -111,6 +112,14 @@ object Store {
             e.remove("o.$k")
         }
         e.putBoolean("ownSettings", true).commit()
+    }
+
+    /** Up to version 1.3 all models shared what is in the drives. Every model starts with a copy of that too. */
+    private fun splitDrives() {
+        val e = prefs.edit()
+        for (k in SLOTS) { prefs.getString("a.$k", null)?.let { v -> for (m in Machine.MODELS) e.putString("m.$m.$k", v) }; e.remove("a.$k") }
+        for (k in PLUGS) { if (prefs.getBoolean("a.$k", false)) for (m in Machine.MODELS) e.putBoolean("m.$m.$k", true); e.remove("a.$k") }
+        e.putBoolean("ownDrives", true).commit()
     }
 
     private fun dir(n: String) = File(root, n).apply { mkdirs() }
@@ -384,12 +393,19 @@ object Store {
     fun refOf(path: String) = path.removePrefix(root.path + "/")
     fun title(ref: String?) = ref?.substringAfterLast('/')?.let { if (item(ref)?.folder == true) it else it.substringBeforeLast('.') } ?: "Empty"
 
-    // slots: df0 to df3, hd and cd
+    // ---- drives: every model has its own ----
+    val SLOTS = listOf("df0", "df1", "df2", "df3", "hd", "cd")
+    /** Floppy drives that are plugged in without a disk. */
+    private val PLUGS = setOf("con1", "con2", "con3")
     fun slot(k: String) = item(str(k))
     fun setSlot(k: String, ref: String?) {
         put(k, ref)
         if (k.startsWith("df") && ref != null) for (i in 0..3) if ("df$i" != k && str("df$i") == ref) put("df$i", null) // a disk can only be in one drive
     }
+    /** Follows a file that was removed or renamed in the drives of every model. */
+    private fun changeSlots(f: (String) -> String?) = prefs.edit().apply {
+        for (m in Machine.MODELS) for (k in SLOTS) prefs.getString("m.$m.$k", null)?.let { old -> val new = f(old); if (new == null) remove("m.$m.$k") else if (new != old) putString("m.$m.$k", new) }
+    }.apply()
     fun slotFor(k: Kind) = when (k) { Kind.FLOPPY -> "df0"; Kind.CD -> "cd"; else -> "hd" }
     fun connected(i: Int) = i == 0 || flag("con$i", false) || str("df$i") != null
 
@@ -437,7 +453,7 @@ object Store {
         Sd.refresh() // a card may be back
         val ok = HashMap<Int, Boolean>()
         fun usable(ref: String) = item(ref)?.let { x -> x.link == null || ok.getOrPut(x.link.id) { Sd.usable(x.link) } } ?: false
-        return listOf("df0", "df1", "df2", "df3", "hd", "cd").mapNotNull { slot(it) }.flatMap { i ->
+        return SLOTS.mapNotNull { slot(it) }.flatMap { i ->
             if (!usable(i.ref)) listOf(i.name)
             else lines(i).filter { isName(it) }.mapNotNull { line -> if (member(i.ref, line)?.let { usable(it) } == true) null else line.substringBefore('|').trim().substringAfterLast('/') }
         }.distinct()
@@ -500,7 +516,7 @@ object Store {
         Regex("FILE\\s+\"(.*?)\"", RegexOption.IGNORE_CASE).findAll(f.readText()).map { it.groupValues[1] }.filter { !File(media, it).exists() }.toList()
 
     fun delete(i: Item) {
-        for (k in listOf("df0", "df1", "df2", "df3", "hd", "cd")) if (str(k) == i.ref) put(k, null)
+        changeSlots { if (it == i.ref) null else it }
         if (i.link != null) return unlink(i.link)
         i.file!!.let { f -> if (i.kind == Kind.CD) parts(f).forEach { it.delete() }; f.deleteRecursively() }
     }
@@ -509,7 +525,7 @@ object Store {
         val f = i.file!!
         val to = File(media, clean(name) + if (f.isDirectory || f.extension.isEmpty()) "" else "." + f.extension)
         if (to.exists() || !f.renameTo(to)) return false
-        for (k in listOf("df0", "df1", "df2", "df3", "hd", "cd")) if (str(k) == i.ref) put(k, "media/${to.name}")
+        changeSlots { if (it == i.ref) "media/${to.name}" else it }
         // sets name their disks, so they have to follow
         media.listFiles { m -> ext(m.name) == "m3u" }?.forEach { m ->
             val l = m.readLines()
@@ -573,7 +589,7 @@ object Store {
         runCatching { app.contentResolver.releasePersistableUriPermission(l.uri, (if (it.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or (if (it.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)) }
     }
     @Synchronized fun unlink(l: Link) {
-        for (k in listOf("df0", "df1", "df2", "df3", "hd", "cd")) str(k)?.let { if (it == l.ref || it.startsWith(l.ref + "/")) put(k, null) }
+        changeSlots { if (it == l.ref || it.startsWith(l.ref + "/")) null else it }
         saveLinks(links().filter { it.id != l.id })
         release(l); Sd.refresh()
     }
@@ -619,10 +635,12 @@ object Store {
     }
 
     // ---- app settings ----
-    fun flag(k: String, d: Boolean) = prefs.getBoolean("a.$k", d)
-    fun num(k: String, d: Int) = prefs.getInt("a.$k", d)
-    fun str(k: String) = prefs.getString("a.$k", null)
-    fun put(k: String, v: Any?) = prefs.edit().apply {
-        when (v) { is Boolean -> putBoolean("a.$k", v); is Int -> putInt("a.$k", v); is String -> putString("a.$k", v); null -> remove("a.$k") }
-    }.apply()
+    /** Shared by all models, except for the drives. */
+    private fun place(k: String) = if (k in SLOTS || k in PLUGS) "m.$model.$k" else "a.$k"
+    fun flag(k: String, d: Boolean) = prefs.getBoolean(place(k), d)
+    fun num(k: String, d: Int) = prefs.getInt(place(k), d)
+    fun str(k: String) = prefs.getString(place(k), null)
+    fun put(k: String, v: Any?) = place(k).let { p -> prefs.edit().apply {
+        when (v) { is Boolean -> putBoolean(p, v); is Int -> putInt(p, v); is String -> putString(p, v); null -> remove(p) }
+    }.apply() }
 }

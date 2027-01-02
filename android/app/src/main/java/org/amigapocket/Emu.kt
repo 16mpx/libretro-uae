@@ -57,8 +57,7 @@ object Emu {
         thread = Thread(null, { loop(restore) }, "emulation", 16L shl 20).apply { start() }
     }
 
-    private val SLOTS = listOf("df0", "df1", "df2", "df3", "hd", "cd")
-    private fun slots() = JSONObject().apply { SLOTS.forEach { k -> Store.str(k)?.let { put(k, it) } }; for (i in 1..3) if (Store.connected(i)) put("con$i", true) }
+    private fun slots() = JSONObject().apply { Store.SLOTS.forEach { k -> Store.str(k)?.let { put(k, it) } }; for (i in 1..3) if (Store.connected(i)) put("con$i", true) }
 
     /** Stops the machine; the core writes changed floppies on the way out. */
     fun powerOff() {
@@ -251,7 +250,7 @@ object Emu {
         val tmp = File(f.path + ".part")
         if (!Native.saveState(tmp.path)) { tmp.delete(); return false }
         val b = box()
-        val what = Store.str("hd") ?: b.cd.ifEmpty { b.drives[0] }?.ifEmpty { null }
+        val what = session.optString("hd").ifEmpty { null } ?: b.cd.ifEmpty { b.drives[0] }?.ifEmpty { null }
         val title = Machine.of(Native.model()).name + ", " + (what?.let { Store.title(it) } ?: "no disk")
         val meta = JSONObject().put("title", title).put("slots", session).put("options", JSONObject().apply { Store.sessionKeys().forEach { put(it, Store.get(it)) } })
         screenshot()?.let { s ->
@@ -271,13 +270,13 @@ object Emu {
         val f = stateFile(slot)
         val m = runCatching { JSONObject(side(f, ".json").readText()) }.getOrNull() ?: return done(false)
         val o = m.getJSONObject("options"); val s = m.getJSONObject("slots")
-        val gone = SLOTS.mapNotNull { k -> s.optString(k).takeIf { it.isNotEmpty() && Store.item(it) == null } }
+        val gone = Store.SLOTS.mapNotNull { k -> s.optString(k).takeIf { it.isNotEmpty() && Store.item(it) == null } }
         if (gone.isNotEmpty()) { say("${gone.joinToString { it.substringAfterLast('/') }} is no longer in the library", true); if (!running) powerOn(); return done(false) }
         val same = running && pending < 2 && Store.sessionKeys().all { !o.has(it) || o.optString(it) == Store.get(it) } && s.toString() == session.toString()
         if (same) return post({ Native.loadState(f.path) }, done)
         powerOff()
         Store.restoreSession(o)
-        SLOTS.forEach { k -> Store.put(k, s.optString(k).ifEmpty { null }) }
+        Store.SLOTS.forEach { k -> Store.put(k, s.optString(k).ifEmpty { null }) }
         for (i in 1..3) Store.put("con$i", s.optBoolean("con$i"))
         powerOn(f, s.optBoolean("system"))
         done(true)

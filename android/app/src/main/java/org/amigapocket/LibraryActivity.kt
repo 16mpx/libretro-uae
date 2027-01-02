@@ -111,12 +111,12 @@ class LibraryActivity : BaseActivity() {
         val items = mutableListOf<Pair<String, () -> Unit>>()
         if (slot == null) {
             val s = Store.slotFor(i.kind)
-            fun put(k: String) { Store.setSlot(k, i.ref); toast("${slotName(k)}: ${i.name}") }
+            fun put(k: String) { Store.setSlot(k, i.ref); toast("${slotName(k)} of ${Store.modelTitle()}: ${i.name}") }
             if (!Emu.running) items += "Start now" to {
-                for (k in listOf("df0", "df1", "df2", "df3", "hd", "cd")) Store.setSlot(k, null)
+                for (k in Store.SLOTS) Store.setSlot(k, null)
                 put(s); startActivity(Intent(this, EmuActivity::class.java))
             }
-            if (i.kind == Kind.FLOPPY) for (k in 0..3) items += "Put in DF$k" to { put("df$k") } else items += "Put in the ${slotName(s).lowercase().replace("cd", "CD")}" to { put(s) }
+            if (i.kind == Kind.FLOPPY) for (k in 0..3) items += "Put in DF$k of ${Machine.current.name}" to { put("df$k") } else items += "Put in the ${slotName(s).lowercase().replace("cd", "CD")} of ${Machine.current.name}" to { put(s) }
         }
         if (Store.isSet(i)) items += "Show what is in it" to {
             val l = Store.setFiles(i).mapIndexed { n, r ->
