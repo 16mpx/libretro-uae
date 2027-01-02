@@ -276,7 +276,7 @@ object Emu {
         val same = running && pending < 2 && Store.sessionKeys().all { !o.has(it) || o.optString(it) == Store.get(it) } && s.toString() == session.toString()
         if (same) return post({ Native.loadState(f.path) }, done)
         powerOff()
-        Store.prefs.edit().apply { Store.sessionKeys().forEach { if (o.has(it)) putString("o.$it", o.getString(it)) } }.apply()
+        Store.restoreSession(o)
         SLOTS.forEach { k -> Store.put(k, s.optString(k).ifEmpty { null }) }
         for (i in 1..3) Store.put("con$i", s.optBoolean("con$i"))
         powerOn(f, s.optBoolean("system"))

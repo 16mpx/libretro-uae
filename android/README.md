@@ -21,9 +21,11 @@ The design comes from ST Pocket, the app for the hatariB core.
   copied into the app.
 - **Controls:** buttons can be moved and resized (*menu > Move buttons*). A finger on the picture is a trackpad,
   or a light gun or light pen when one is chosen in *Settings*.
-- **Settings:** every option of the core is listed under the core's own categories.
+- **Settings:** every option of the core is listed under the core's own categories. Every Amiga on the first
+  screen, and every version of it, keeps its own System, Video, Audio and Media settings. What is in the drives, the
+  controls, button mapping, picture filter and volume are shared.
 
-**Download:** [Amiga-Pocket-1.2.apk](release/Amiga-Pocket-1.2.apk)
+**Download:** [Amiga-Pocket-1.3.apk](release/Amiga-Pocket-1.3.apk)
 
 ## Known limits
 

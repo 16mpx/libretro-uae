@@ -31,6 +31,8 @@ class Machine(
             Machine("CD32", "AMIGA CD32", "68020 at 14 MHz, AGA, CD-ROM, 1993", listOf("CD32", "CD32FR"), "CD32",
                 0xFF6A6C71.toInt(), 0xFF84868B.toInt(), 0xFF56585D.toInt(), 0xFFF2F0EA.toInt(), Shape.CD32),
         )
+        /** Every preset of every machine. */
+        val MODELS = ALL.flatMap { it.models }
         fun of(model: String) = ALL.firstOrNull { model in it.models } ?: ALL[0]
         val current get() = of(Store.get("puae_model"))
         /** The machine that really runs, once "Automatic" has been worked out. */

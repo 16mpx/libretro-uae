@@ -35,7 +35,7 @@ class OptionsActivity : BaseActivity() {
         go("ports", "Controllers and ports", "What is plugged into the joystick ports and the parallel adapter", R.drawable.ic_joystick)
         go("files", "Files for the Amiga", "Cartridges, IPF support, WHDLoad key and preferences", R.drawable.ic_folder)
         val icons = mapOf("system" to R.drawable.ic_chip, "input" to R.drawable.ic_mouse, "video" to R.drawable.ic_monitor, "audio" to R.drawable.ic_sound, "media" to R.drawable.ic_disk, "hotkey" to R.drawable.ic_keyboard, "osd" to R.drawable.ic_status)
-        Store.categories.forEach { go(it.key, title(it), ABOUT[it.key] ?: it.info, icons[it.key] ?: R.drawable.ic_joystick) }
+        Store.categories.forEach { go(it.key, if (Store.isOwnPage(it.key)) "${title(it)}, for ${Store.modelTitle()}" else title(it), ABOUT[it.key] ?: it.info, icons[it.key] ?: R.drawable.ic_joystick) }
         go("about", "About and licences", "PUAE, AROS, GPL", R.drawable.ic_help)
     }
 
@@ -43,10 +43,13 @@ class OptionsActivity : BaseActivity() {
 
     private fun corePage(c: String) {
         val col = Ui.page(this, title(Store.categories.first { it.key == c }))
+        val own = Store.isOwnPage(c)
+        col.add(Ui.text(this, if (own) "These settings belong to ${Store.modelTitle()}. Every other Amiga, and every version of it on the first screen, keeps its own." else "These settings are the same for every Amiga.", 14f, Ui.SOFT))
         for (o in Store.options(c)) {
             val now = Store.get(o.key)
             val note = (o.info + if (o.key == "puae_use_whdload") "\nThe app leaves the helper out when a hard drive has its own system." else "").lines().filter { "restart required" !in it && "reset required" !in it }.joinToString("\n").replace(Regex("\\s*Core (re)?start required\\.|\\s*Core reset required\\."), "")
-                .replace("'system/uae/' or 'system/uae_data/'", "Settings, Files for the Amiga").replace("are searched from 'system'", "are added on the first screen").replace("RetroPad", "pad").replace("frontend", "app").trim()
+                .replace("'system/uae/' or 'system/uae_data/'", "Settings, Files for the Amiga").replace("are searched from 'system'", "are added on the first screen").replace("RetroPad", "pad").replace("frontend", "app").trim() +
+                if (o.key in setOf("puae_model_fd", "puae_model_hd", "puae_model_cd")) "\nOnly used by Automatic." else ""
             val label = (o.values.firstOrNull { it.first == now }?.second ?: now)
             val sub = listOf(arrayOf("", "Needs a reset.", "Needs the Amiga switched off and on.")[o.needs], note).filter { it.isNotEmpty() }.joinToString(if (note.startsWith("-")) "\n" else " ")
             // "System > Chip RAM": the page says the first part already
@@ -56,7 +59,7 @@ class OptionsActivity : BaseActivity() {
                 Ui.pick(this, title, o.values.map { it.second }, o.values.indexOfFirst { it.first == now }) { i -> Store.set(o.key, o.values[i].first); keep { build() } }
             }, 8)
         }
-        col.add(Ui.button(this, "Reset this page") { Ui.confirm(this, "Reset this page?", "All options on this page go back to their defaults.", "Reset") { Store.resetOptions(c); build() } }, 16)
+        col.add(Ui.button(this, "Reset this page") { Ui.confirm(this, "Reset this page?", "All options on this page go back to their defaults" + (if (own) " for ${Store.modelTitle()}. The others keep theirs." else "."), "Reset") { Store.resetOptions(c); build() } }, 16)
     }
 
     /** Rebuilds without losing the scroll position. */
@@ -155,7 +158,7 @@ class OptionsActivity : BaseActivity() {
         col.add(Ui.text(this, "Cartridges", 15f, Ui.SOFT, true), 18)
         for (f in Store.cartFiles()) {
             val r = Ui.row(this, f.nameWithoutExtension, "${f.length() / 1024} KB", R.drawable.ic_chip, null)
-            r.addView(Ui.icon(this, R.drawable.ic_trash, "Remove ${f.name}", Ui.SOFT) { Ui.confirm(this, "Remove ${f.name}?", "The copy inside this app is deleted.", "Remove") { f.delete(); if (Store.get("puae_cart_file") == f.name) Store.set("puae_cart_file", "none"); keep { build() } } }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            r.addView(Ui.icon(this, R.drawable.ic_trash, "Remove ${f.name}", Ui.SOFT) { Ui.confirm(this, "Remove ${f.name}?", "The copy inside this app is deleted.", "Remove") { f.delete(); Store.forgetEverywhere("puae_cart_file", f.name); keep { build() } } }, LinearLayout.LayoutParams(dp(48), dp(48)))
             col.add(r, 8)
         }
         col.add(Ui.button(this, "Add cartridge ROMs", R.drawable.ic_plus) { pickFiles { us ->
