@@ -120,7 +120,7 @@ class HomeActivity : BaseActivity() {
 
     private fun start(resume: Boolean) {
         fun go() = startActivity(Intent(this, EmuActivity::class.java).putExtra("resume", resume))
-        val l = listOf("df0", "df1", "df2", "df3", "hd", "cd").mapNotNull { Store.slot(it) }
+        val l = Store.SLOTS.mapNotNull { Store.slot(it) }
         if (resume || l.none { it.link != null || Store.isSet(it) }) return go()
         Ui.busy(this, "Opening\u2026", { Store.unreachable() }) { r ->
             val x = r.getOrNull() ?: emptyList()

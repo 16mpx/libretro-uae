@@ -25,7 +25,7 @@ class KickActivity : BaseActivity() {
             if (file != null) row.addView(Ui.icon(this, R.drawable.ic_trash, "Remove $title", Ui.SOFT) {
                 Ui.confirm(this, "Remove $title?", "The copy inside this app is deleted. Your original file stays where it is.", "Remove") {
                     file.delete()
-                    if (value == now) Store.set("puae_kickstart", "auto")
+                    Store.forgetEverywhere("puae_kickstart", value)
                     build()
                 }
             }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { gravity = Gravity.CENTER_VERTICAL })
